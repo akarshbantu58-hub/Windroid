@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Windroid 11</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_vm">Virtual Machine</string>
+    <string name="nav_display">Display</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_diagnostics">Diagnostics</string>
+    <string name="cd_app_emblem">Windroid 11 emblem</string>
+    <string name="cd_fluent_backdrop">Fluent sapphire glass backdrop</string>
+</resources>

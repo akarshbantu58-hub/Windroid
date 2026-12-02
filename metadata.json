@@ -1,0 +1,6 @@
+{
+  "name": "Windroid 11",
+  "description": "Fluent-inspired companion and diagnostic control center for WINDROID-11 QEMU x86_64 Windows VMs on Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
