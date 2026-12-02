@@ -64,6 +64,8 @@ import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.EngineConnectionBadge
 import com.example.ui.components.FluentCard
 import com.example.ui.components.InfoTipBanner
+import com.example.ui.components.LiquidGlassIndeterminateBar
+import com.example.ui.components.LiquidGlassProgressBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.VmStateBadge
 import com.example.ui.components.formatBytesHuman
@@ -79,6 +81,7 @@ fun VirtualMachineScreen(
     onRescanIsoFolder: () -> Unit = {},
     onSelectDiscoveredIso: (DiscoveredIsoItem) -> Unit = {},
     onDownloadFirmware: () -> Unit = {},
+    onOpenOnlineUpdates: () -> Unit = {},
     onStartVm: () -> Unit,
     onPauseVm: () -> Unit,
     onResumeVm: () -> Unit,
@@ -241,11 +244,9 @@ fun VirtualMachineScreen(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (state.isInspectingIso) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Inspecting ISO-9660 & El Torito headers...", style = MaterialTheme.typography.bodyMedium)
-                    }
+                    LiquidGlassIndeterminateBar(
+                        label = "Inspecting ISO-9660 & El Torito headers..."
+                    )
                 } else if (state.isoResult.isSelected) {
                     val iso = state.isoResult
                     Text(
@@ -356,11 +357,9 @@ fun VirtualMachineScreen(
                 }
                 if (state.isScanningFolder) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Scanning folder for .iso files...", style = MaterialTheme.typography.bodySmall)
-                    }
+                    LiquidGlassIndeterminateBar(
+                        label = "Scanning folder for .iso files..."
+                    )
                 } else if (state.discoveredIsos.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     HorizontalDivider(color = semantic.cardBorder)
@@ -483,21 +482,60 @@ fun VirtualMachineScreen(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 if (state.isDownloadingFirmware) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Caching UEFI firmware for offline use...", style = MaterialTheme.typography.bodySmall)
+                    val progress = state.firmwareDownloadProgress
+                    val frac = progress?.fraction
+                    val detail = progress?.let { p ->
+                        if (p.downloadedBytes > 0L) {
+                            buildString {
+                                append(formatBytesHuman(p.downloadedBytes))
+                                if (p.totalBytes > 0L) {
+                                    append(" / ")
+                                    append(formatBytesHuman(p.totalBytes))
+                                }
+                                if (p.bytesPerSec > 0L) {
+                                    append(" • ")
+                                    append(formatBytesHuman(p.bytesPerSec))
+                                    append("/s")
+                                }
+                            }
+                        } else null
+                    }
+                    if (frac != null) {
+                        LiquidGlassProgressBar(
+                            label = progress.stage,
+                            progress = frac,
+                            detailText = detail,
+                            modifier = Modifier.testTag("vm_firmware_progress_bar")
+                        )
+                    } else {
+                        LiquidGlassIndeterminateBar(
+                            label = progress?.stage ?: "Caching UEFI firmware for offline use...",
+                            detailText = detail
+                        )
                     }
                 } else {
-                    FilledTonalButton(
-                        onClick = onDownloadFirmware,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("vm_download_firmware_button")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (state.firmwareCachedOffline) "Verify Offline Firmware" else "Download UEFI Firmware")
+                        FilledTonalButton(
+                            onClick = onDownloadFirmware,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vm_download_firmware_button")
+                        ) {
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (state.firmwareCachedOffline) "Verify Offline Firmware" else "Download UEFI Firmware")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenOnlineUpdates,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vm_open_online_updates_button")
+                        ) {
+                            Text("Online QEMU Updates")
+                        }
                     }
                 }
             }

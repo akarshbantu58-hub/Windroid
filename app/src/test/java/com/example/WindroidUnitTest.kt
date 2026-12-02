@@ -2,6 +2,10 @@ package com.example
 
 import com.example.data.FolderScanResult
 import com.example.data.HostSystemInspector
+import com.example.data.remote.AppUpdate
+import com.example.data.remote.DownloadAuditEntry
+import com.example.data.remote.OnlineUpdatesRepository
+import com.example.data.remote.UserSyncState
 import com.example.domain.model.BootPriority
 import com.example.domain.model.CheckStatus
 import com.example.domain.model.DiscoveredIsoItem
@@ -242,5 +246,34 @@ class WindroidUnitTest {
             validFw.delete()
             invalidFw.delete()
         }
+    }
+
+    @Test
+    fun `firestore online update models support no-arg defaults and repository allowlists`() {
+        val defaultUpdate = AppUpdate()
+        assertTrue(defaultUpdate.active)
+        assertEquals("stable", defaultUpdate.channel)
+        assertEquals("", defaultUpdate.id)
+
+        val defaultSync = UserSyncState()
+        assertFalse(defaultSync.firmwareCached)
+        assertFalse(defaultSync.qemuLinked)
+
+        val defaultLog = DownloadAuditEntry()
+        assertEquals("downloading", defaultLog.status)
+        assertEquals("firmware", defaultLog.artifactType)
+
+        assertTrue(OnlineUpdatesRepository.ALLOWED_CHANNELS.containsAll(listOf("stable", "beta", "qemu-runtime")))
+        assertTrue(OnlineUpdatesRepository.ALLOWED_DOWNLOAD_STATUSES.contains("cached"))
+        assertEquals("akarshbantu58@gmail.com", OnlineUpdatesRepository.ADMIN_EMAIL)
+
+        val progress = FirmwareDownloadManager.DownloadProgress(
+            stage = "Downloading OVMF",
+            downloadedBytes = 1024L,
+            totalBytes = 2048L,
+            fraction = 0.5f,
+            bytesPerSec = 512L
+        )
+        assertEquals(0.5f, progress.fraction)
     }
 }

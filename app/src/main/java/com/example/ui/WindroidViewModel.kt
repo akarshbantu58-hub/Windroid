@@ -95,11 +95,12 @@ data class WindroidUiState(
     val discoveredIsos: List<DiscoveredIsoItem> = emptyList(),
     val folderScanMessage: String? = null,
     val isDownloadingFirmware: Boolean = false,
+    val firmwareDownloadProgress: FirmwareDownloadManager.DownloadProgress? = null,
     val firmwareCachedOffline: Boolean = false,
     val firmwareCacheMessage: String? = null
 )
 
-class WindroidViewModel(
+class WindroidViewModel @JvmOverloads constructor(
     application: Application,
     private val settingsRepository: WindroidSettingsRepository = WindroidSettingsRepository(application),
     private val hostInspector: HostSystemInspector = HostSystemInspector(application),
@@ -470,11 +471,23 @@ class WindroidViewModel(
             _uiState.update {
                 it.copy(
                     isDownloadingFirmware = true,
+                    firmwareDownloadProgress = FirmwareDownloadManager.DownloadProgress(
+                        stage = "Checking EDK2 OVMF UEFI firmware...",
+                        downloadedBytes = 0L,
+                        totalBytes = 0L,
+                        fraction = null,
+                        bytesPerSec = 0L
+                    ),
                     firmwareCacheMessage = "Checking / downloading EDK2 OVMF UEFI firmware..."
                 )
             }
-            val result = firmwareDownloader.ensureOfflineFirmware { stepMsg ->
-                _uiState.update { it.copy(firmwareCacheMessage = stepMsg) }
+            val result = firmwareDownloader.ensureOfflineFirmwareWithProgress { progress ->
+                _uiState.update {
+                    it.copy(
+                        firmwareDownloadProgress = progress,
+                        firmwareCacheMessage = progress.stage
+                    )
+                }
             }
             val updatedProbe = engineBridge.probeEngineAvailability()
             val cached = firmwareDownloader.isFirmwareCachedOffline()
@@ -494,6 +507,7 @@ class WindroidViewModel(
                 )
                 state.copy(
                     isDownloadingFirmware = false,
+                    firmwareDownloadProgress = null,
                     firmwareCachedOffline = cached,
                     firmwareCacheMessage = message,
                     engineProbe = updatedProbe,

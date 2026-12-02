@@ -1,0 +1,225 @@
+{
+  "entities": {
+    "AppUpdate": {
+      "title": "AppUpdate",
+      "description": "Online update manifest for Windroid 11 app releases, EDK2 OVMF UEFI firmware URLs, and QEMU ARM64 engine packages.",
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "Whether this online update entry is published and visible to users."
+        },
+        "versionName": {
+          "type": "string",
+          "description": "Semantic version string (1-30 chars), e.g. 1.2.0."
+        },
+        "versionCode": {
+          "type": "integer",
+          "description": "Monotonic positive integer version code."
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["stable", "beta", "qemu-runtime"],
+          "description": "Release channel identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable release headline (3-100 chars)."
+        },
+        "changelog": {
+          "type": "string",
+          "description": "Detailed release notes and instructions (3-2000 chars)."
+        },
+        "ovmfCodeUrl": {
+          "type": "string",
+          "description": "HTTPS URL for EDK2 OVMF_CODE.fd UEFI firmware."
+        },
+        "ovmfVarsUrl": {
+          "type": "string",
+          "description": "HTTPS URL for EDK2 OVMF_VARS.fd UEFI variables."
+        },
+        "qemuReleaseUrl": {
+          "type": "string",
+          "description": "HTTPS URL for QEMU ARM64 APK or runtime package release."
+        },
+        "qemuReleaseVersion": {
+          "type": "string",
+          "description": "Bundled QEMU version label, e.g. QEMU 9.x ARM64."
+        },
+        "mandatory": {
+          "type": "boolean",
+          "description": "Indicates a critical firmware or engine update."
+        },
+        "publishedByUid": {
+          "type": "string",
+          "description": "UID of the verified admin who published the update."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (clients must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "active",
+        "versionName",
+        "versionCode",
+        "channel",
+        "title",
+        "changelog",
+        "ovmfCodeUrl",
+        "ovmfVarsUrl",
+        "qemuReleaseUrl",
+        "qemuReleaseVersion",
+        "mandatory",
+        "publishedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Verified administrator allowlist record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Verified admin email address."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when added."
+        }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "UserSyncState": {
+      "title": "UserSyncState",
+      "description": "Per-user device compatibility and offline QEMU/firmware sync status.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the signed-in user (1-80 chars)."
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Android hardware manufacturer and model (1-120 chars)."
+        },
+        "installedUpdateVersion": {
+          "type": "string",
+          "description": "Latest applied firmware/app update version (0-30 chars)."
+        },
+        "firmwareCached": {
+          "type": "boolean",
+          "description": "True when EDK2 OVMF UEFI files are verified offline."
+        },
+        "qemuLinked": {
+          "type": "boolean",
+          "description": "True when native QEMU ARM64 engine is bundled in nativeLibraryDir."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (clients must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "deviceModel",
+        "installedUpdateVersion",
+        "firmwareCached",
+        "qemuLinked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DownloadAuditEntry": {
+      "title": "DownloadAuditEntry",
+      "description": "Per-user download and offline cache verification history entry.",
+      "type": "object",
+      "properties": {
+        "packageTitle": {
+          "type": "string",
+          "description": "Name of downloaded package or firmware asset (1-100 chars)."
+        },
+        "versionName": {
+          "type": "string",
+          "description": "Version tag (1-40 chars)."
+        },
+        "artifactType": {
+          "type": "string",
+          "enum": ["firmware", "qemu-package", "app-update"],
+          "description": "Type of downloaded artifact."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["downloading", "cached", "failed", "opened-installer"],
+          "description": "Current transfer or cache status."
+        },
+        "bytesTransferred": {
+          "type": "integer",
+          "description": "Bytes transferred so far."
+        },
+        "detail": {
+          "type": "string",
+          "description": "Human-readable status message (0-300 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (clients must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "packageTitle",
+        "versionName",
+        "artifactType",
+        "status",
+        "bytesTransferred",
+        "detail",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/app_updates/{updateId}": {
+      "schema": { "$ref": "#/entities/AppUpdate" },
+      "description": "Online update manifests published by admins and read by signed-in Windroid 11 users."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Server-managed administrator role records."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSyncState" },
+      "description": "User-isolated device and offline runtime sync state."
+    },
+    "/users/{userId}/download_logs/{logId}": {
+      "schema": { "$ref": "#/entities/DownloadAuditEntry" },
+      "description": "User-isolated history of QEMU package and firmware downloads."
+    }
+  }
+}

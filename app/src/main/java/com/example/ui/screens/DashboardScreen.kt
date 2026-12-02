@@ -59,6 +59,8 @@ import com.example.ui.WindroidUiState
 import com.example.ui.components.AlertBanner
 import com.example.ui.components.EngineConnectionBadge
 import com.example.ui.components.FluentCard
+import com.example.ui.components.LiquidGlassIndeterminateBar
+import com.example.ui.components.LiquidGlassProgressBar
 import com.example.ui.components.MetricProgressBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.VmStateBadge
@@ -79,6 +81,7 @@ fun DashboardScreen(
     onRequestNotificationPermission: () -> Unit = {},
     onGrantIsoFolder: () -> Unit = {},
     onRescanIsoFolder: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalWindroidColors.current
@@ -224,6 +227,14 @@ fun DashboardScreen(
                                 Text("VM & ISO Setup")
                             }
                             OutlinedButton(
+                                onClick = onOpenUpdates,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dashboard_updates_button")
+                            ) {
+                                Text("Updates & QEMU", color = Color(0xFFE2E8F0))
+                            }
+                            OutlinedButton(
                                 onClick = onOpenSettings,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -239,6 +250,31 @@ fun DashboardScreen(
                                 Text("Settings", color = Color(0xFFE2E8F0))
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        if (state.isDownloadingFirmware || state.isScanningFolder || state.isInspectingIso) {
+            item {
+                FluentCard(elevated = true, borderColor = MaterialTheme.colorScheme.primary) {
+                    val progress = state.firmwareDownloadProgress
+                    if (state.isDownloadingFirmware && progress?.fraction != null) {
+                        LiquidGlassProgressBar(
+                            label = progress.stage,
+                            progress = progress.fraction,
+                            detailText = if (progress.downloadedBytes > 0L) {
+                                "${formatBytesHuman(progress.downloadedBytes)} / ${formatBytesHuman(progress.totalBytes)}"
+                            } else null
+                        )
+                    } else {
+                        LiquidGlassIndeterminateBar(
+                            label = when {
+                                state.isDownloadingFirmware -> progress?.stage ?: "Downloading EDK2 OVMF firmware..."
+                                state.isInspectingIso -> "Inspecting Windows ISO boot headers..."
+                                else -> "Scanning SAF folder for .iso images..."
+                            }
+                        )
                     }
                 }
             }

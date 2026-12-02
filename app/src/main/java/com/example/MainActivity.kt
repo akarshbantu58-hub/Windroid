@@ -13,7 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -42,11 +42,13 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Monitor
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -56,7 +58,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -69,22 +73,43 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.HostSystemInspector
+import com.example.data.remote.OnlineUpdatesRepository
+import com.example.engine.AndroidQemuEngineBridge
+import com.example.engine.FirmwareDownloadManager
+import com.example.ui.OnlineUpdatesViewModel
 import com.example.ui.WindroidViewModel
+import com.example.ui.components.FluentCard
 import com.example.ui.components.LiquidGlassBackdrop
+import com.example.ui.components.LiquidGlassIndeterminateBar
+import com.example.ui.components.LiquidGlassProgressBar
+import com.example.ui.components.formatBytesHuman
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DiagnosticsScreen
+import com.example.ui.screens.OnlineUpdatesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VirtualMachineScreen
 import com.example.ui.screens.WindowsDisplayScreen
+import com.example.ui.screens.authStateFlow
+import com.example.ui.screens.signOutFromWindroid
 import com.example.ui.theme.LocalWindroidColors
 import com.example.ui.theme.WindroidTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 enum class WindroidDestination(
@@ -96,6 +121,7 @@ enum class WindroidDestination(
 ) {
     DASHBOARD("dashboard", "Home", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
     VM("vm", "VM", Icons.Filled.Computer, Icons.Outlined.Computer, "nav_vm"),
+    UPDATES("updates", "Updates", Icons.Filled.SystemUpdate, Icons.Outlined.SystemUpdate, "nav_updates"),
     DISPLAY("display", "Display", Icons.Filled.Monitor, Icons.Outlined.Monitor, "nav_display"),
     SETTINGS("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"),
     DIAGNOSTICS("diagnostics", "Logs", Icons.Filled.BugReport, Icons.Outlined.BugReport, "nav_diagnostics")
@@ -106,23 +132,96 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val viewModel: WindroidViewModel = viewModel(
-                factory = WindroidViewModel.Factory(application)
-            )
-            WindroidCompanionApp(viewModel = viewModel)
+            AppNavigation()
         }
     }
 }
 
 @Composable
-fun WindroidCompanionApp(viewModel: WindroidViewModel) {
+fun AppNavigation() {
+    val auth = remember { Firebase.auth }
+    val currentUser by auth.authStateFlow()
+        .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+
+    WindroidTheme {
+        val user = currentUser
+        if (user == null) {
+            AuthScreen(onAuthSuccess = {})
+        } else {
+            key(user.uid) {
+                AuthenticatedWindroidShell(user = user)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedWindroidShell(user: FirebaseUser) {
+    val context = LocalContext.current
+    val application = context.applicationContext as android.app.Application
+    val uid = user.uid
+
+    val windroidViewModel: WindroidViewModel = viewModel(
+        factory = WindroidViewModel.Factory(application)
+    )
+
+    val updatesViewModel: OnlineUpdatesViewModel = viewModel(
+        key = uid,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                OnlineUpdatesViewModel(
+                    repository = OnlineUpdatesRepository(db, Firebase.auth),
+                    firmwareDownloader = FirmwareDownloadManager(app),
+                    hostInspector = HostSystemInspector(app),
+                    engineBridge = AndroidQemuEngineBridge(app),
+                    currentUserId = uid,
+                    currentUserEmail = user.email,
+                    isEmailVerified = user.isEmailVerified,
+                    displayName = user.displayName
+                )
+            }
+        }
+    )
+
+    WindroidCompanionApp(
+        viewModel = windroidViewModel,
+        updatesViewModel = updatesViewModel
+    )
+}
+
+@Composable
+fun WindroidCompanionApp(
+    viewModel: WindroidViewModel,
+    updatesViewModel: OnlineUpdatesViewModel? = null
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val updatesState by updatesViewModel?.updatesState?.collectAsStateWithLifecycle()
+        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Loading) }
+    val userSyncState by updatesViewModel?.userSyncState?.collectAsStateWithLifecycle()
+        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Loading) }
+    val downloadLogsState by updatesViewModel?.downloadLogsState?.collectAsStateWithLifecycle()
+        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Loading) }
+    val onlineActionState by updatesViewModel?.actionState?.collectAsStateWithLifecycle()
+        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.ui.OnlineDownloadUiState()) }
+
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: WindroidDestination.DASHBOARD.route
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    LaunchedEffect(onlineActionState.lastCompletedMessage) {
+        if (onlineActionState.lastCompletedMessage != null) {
+            viewModel.refreshHostTelemetry()
+        }
+    }
 
     val isoPickerLauncher = rememberLauncherForActivityResult(
         contract = object : ActivityResultContracts.OpenDocument() {
@@ -235,126 +334,204 @@ fun WindroidCompanionApp(viewModel: WindroidViewModel) {
                             )
                         }
 
-                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                            NavHost(
-                                navController = navController,
-                                startDestination = WindroidDestination.DASHBOARD.route
+                        Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            // Global animated Liquid Glass progress bar strip when downloading assets
+                            AnimatedVisibility(
+                                visible = onlineActionState.isDownloading && currentRoute != WindroidDestination.UPDATES.route
                             ) {
-                                composable(WindroidDestination.DASHBOARD.route) {
-                                    DashboardScreen(
-                                        state = state,
-                                        isWideScreen = useNavigationRail,
-                                        onStartVm = {
-                                            viewModel.startVm()
-                                            navigateTo(WindroidDestination.VM.route)
-                                        },
-                                        onOpenVmControls = { navigateTo(WindroidDestination.VM.route) },
-                                        onOpenSettings = { navigateTo(WindroidDestination.SETTINGS.route) },
-                                        onOpenDiagnostics = { navigateTo(WindroidDestination.DIAGNOSTICS.route) },
-                                        onRefreshTelemetry = {
-                                            viewModel.refreshHostTelemetry()
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Host telemetry refreshed.")
-                                            }
-                                        },
-                                        onRequestNotificationPermission = requestNotificationPermission,
-                                        onGrantIsoFolder = { isoFolderPickerLauncher.launch(null) },
-                                        onRescanIsoFolder = viewModel::rescanIsoFolder
-                                    )
-                                }
-
-                                composable(WindroidDestination.VM.route) {
-                                    VirtualMachineScreen(
-                                        state = state,
-                                        onPickIso = {
-                                            isoPickerLauncher.launch(
-                                                arrayOf(
-                                                    "application/x-iso9660-image",
-                                                    "application/octet-stream",
-                                                    "*/*"
-                                                )
-                                            )
-                                        },
-                                        onClearIso = viewModel::clearSelectedIso,
-                                        onGrantIsoFolder = { isoFolderPickerLauncher.launch(null) },
-                                        onRescanIsoFolder = viewModel::rescanIsoFolder,
-                                        onSelectDiscoveredIso = viewModel::selectDiscoveredIso,
-                                        onDownloadFirmware = { viewModel.downloadOfflineFirmware(autoTriggered = false) },
-                                        onStartVm = viewModel::startVm,
-                                        onPauseVm = viewModel::pauseVm,
-                                        onResumeVm = viewModel::resumeVm,
-                                        onRestartVm = viewModel::restartVm,
-                                        onShutdownVm = { viewModel.shutdownVm(force = true) },
-                                        onBootPriorityChange = viewModel::updateBootPriority
-                                    )
-                                }
-
-                                composable(WindroidDestination.DISPLAY.route) {
-                                    WindowsDisplayScreen(
-                                        state = state,
-                                        onToggleTouchMode = viewModel::updateTouchInputMode,
-                                        onToggleFunctionKeys = viewModel::updateShowFunctionKeys,
-                                        onToggleModifier = viewModel::toggleModifier,
-                                        onSendKey = viewModel::dispatchVirtualKey,
-                                        onSendCtrlAltDel = viewModel::sendCtrlAltDel,
-                                        onPointerEvent = viewModel::dispatchPointer,
-                                        onOpenVmSetup = { navigateTo(WindroidDestination.VM.route) }
-                                    )
-                                }
-
-                                composable(WindroidDestination.SETTINGS.route) {
-                                    SettingsScreen(
-                                        state = state,
-                                        onThemeChange = viewModel::updateThemeMode,
-                                        onRamChange = viewModel::updateRamMb,
-                                        onCpuCoresChange = viewModel::updateCpuCores,
-                                        onDiskSizeChange = viewModel::updateDiskSizeGb,
-                                        onResolutionChange = viewModel::updateResolution,
-                                        onScalingChange = viewModel::updateScreenScaling,
-                                        onShowFunctionKeysChange = viewModel::updateShowFunctionKeys,
-                                        onStickyModifiersChange = viewModel::updateStickyModifiers,
-                                        onKeyboardHapticsChange = viewModel::updateKeyboardHaptics,
-                                        onTouchInputModeChange = viewModel::updateTouchInputMode,
-                                        onTapToClickChange = viewModel::updateTapToClick,
-                                        onPointerSensitivityChange = viewModel::updatePointerSensitivity,
-                                        onBootPriorityChange = viewModel::updateBootPriority,
-                                        onNotificationsEnabledChange = viewModel::updateNotificationsEnabled,
-                                        onAutoScanIsoChange = viewModel::updateAutoScanIso,
-                                        onRequestNotificationPermission = requestNotificationPermission,
-                                        onGrantIsoFolder = { isoFolderPickerLauncher.launch(null) },
-                                        onRescanIsoFolder = viewModel::rescanIsoFolder,
-                                        onClearIsoFolder = viewModel::clearIsoFolder,
-                                        onSendTestNotification = {
-                                            viewModel.sendTestNotificationAlert()
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Test notification triggered.")
-                                            }
-                                        },
-                                        onResetDefaults = {
-                                            viewModel.resetSettingsToDefaults()
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Settings reset to safe defaults.")
+                                FluentCard(
+                                    elevated = true,
+                                    borderColor = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                ) {
+                                    val frac = onlineActionState.fraction
+                                    val detail = if (onlineActionState.downloadedBytes > 0L) {
+                                        buildString {
+                                            append(formatBytesHuman(onlineActionState.downloadedBytes))
+                                            if (onlineActionState.totalBytes > 0L) {
+                                                append(" / ")
+                                                append(formatBytesHuman(onlineActionState.totalBytes))
                                             }
                                         }
-                                    )
+                                    } else null
+                                    if (frac != null) {
+                                        LiquidGlassProgressBar(
+                                            label = onlineActionState.stageLabel,
+                                            progress = frac,
+                                            detailText = detail
+                                        )
+                                    } else {
+                                        LiquidGlassIndeterminateBar(
+                                            label = onlineActionState.stageLabel,
+                                            detailText = detail
+                                        )
+                                    }
                                 }
+                            }
 
-                                composable(WindroidDestination.DIAGNOSTICS.route) {
-                                    DiagnosticsScreen(
-                                        state = state,
-                                        onSelectLogFilter = viewModel::setLogFilter,
-                                        onCopyReport = {
-                                            val report = viewModel.buildSanitizedDiagnosticReport()
-                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            clipboard?.setPrimaryClip(
-                                                ClipData.newPlainText("WINDROID-11 Diagnostic Report", report)
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                NavHost(
+                                    navController = navController,
+                                    startDestination = WindroidDestination.DASHBOARD.route
+                                ) {
+                                    composable(WindroidDestination.DASHBOARD.route) {
+                                        DashboardScreen(
+                                            state = state,
+                                            isWideScreen = useNavigationRail,
+                                            onStartVm = {
+                                                viewModel.startVm()
+                                                navigateTo(WindroidDestination.VM.route)
+                                            },
+                                            onOpenVmControls = { navigateTo(WindroidDestination.VM.route) },
+                                            onOpenSettings = { navigateTo(WindroidDestination.SETTINGS.route) },
+                                            onOpenDiagnostics = { navigateTo(WindroidDestination.DIAGNOSTICS.route) },
+                                            onRefreshTelemetry = {
+                                                viewModel.refreshHostTelemetry()
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Host telemetry refreshed.")
+                                                }
+                                            },
+                                            onRequestNotificationPermission = requestNotificationPermission,
+                                            onGrantIsoFolder = { isoFolderPickerLauncher.launch(null) },
+                                            onRescanIsoFolder = viewModel::rescanIsoFolder,
+                                            onOpenUpdates = { navigateTo(WindroidDestination.UPDATES.route) }
+                                        )
+                                    }
+
+                                    composable(WindroidDestination.VM.route) {
+                                        VirtualMachineScreen(
+                                            state = state,
+                                            onPickIso = {
+                                                isoPickerLauncher.launch(
+                                                    arrayOf(
+                                                        "application/x-iso9660-image",
+                                                        "application/octet-stream",
+                                                        "*/*"
+                                                    )
+                                                )
+                                            },
+                                            onClearIso = viewModel::clearSelectedIso,
+                                            onGrantIsoFolder = { isoFolderPickerLauncher.launch(null) },
+                                            onRescanIsoFolder = viewModel::rescanIsoFolder,
+                                            onSelectDiscoveredIso = viewModel::selectDiscoveredIso,
+                                            onDownloadFirmware = { viewModel.downloadOfflineFirmware(autoTriggered = false) },
+                                            onOpenOnlineUpdates = { navigateTo(WindroidDestination.UPDATES.route) },
+                                            onStartVm = viewModel::startVm,
+                                            onPauseVm = viewModel::pauseVm,
+                                            onResumeVm = viewModel::resumeVm,
+                                            onRestartVm = viewModel::restartVm,
+                                            onShutdownVm = { viewModel.shutdownVm(force = true) },
+                                            onBootPriorityChange = viewModel::updateBootPriority
+                                        )
+                                    }
+
+                                    composable(WindroidDestination.UPDATES.route) {
+                                        if (updatesViewModel != null) {
+                                            OnlineUpdatesScreen(
+                                                userEmail = updatesViewModel.currentUserEmail,
+                                                displayName = updatesViewModel.displayName,
+                                                isAdminUser = updatesViewModel.isAdminUser,
+                                                qemuNativeBundled = state.engineProbe.qemuBinaryPath != null,
+                                                firmwareCachedOffline = state.firmwareCachedOffline,
+                                                updatesState = updatesState,
+                                                userSyncState = userSyncState,
+                                                downloadLogsState = downloadLogsState,
+                                                actionState = onlineActionState,
+                                                onDownloadFirmware = { update ->
+                                                    updatesViewModel.downloadFirmwareFromOnline(update)
+                                                },
+                                                onDownloadQemuPackage = { update ->
+                                                    updatesViewModel.downloadQemuReleasePackage(update)
+                                                },
+                                                onSyncProfile = {
+                                                    updatesViewModel.syncDeviceTelemetryToCloud()
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar("Synced device telemetry to Firestore.")
+                                                    }
+                                                },
+                                                onPublishUpdate = updatesViewModel::publishOnlineUpdate,
+                                                onArchiveUpdate = updatesViewModel::archiveOnlineUpdate,
+                                                onDeleteLog = updatesViewModel::deleteDownloadLog,
+                                                onSignOut = {
+                                                    signOutFromWindroid(
+                                                        credentialManager = credentialManager,
+                                                        scope = scope
+                                                    )
+                                                },
+                                                onDismissBanner = updatesViewModel::dismissBanner
                                             )
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Diagnostic report copied to clipboard.")
+                                        }
+                                    }
+
+                                    composable(WindroidDestination.DISPLAY.route) {
+                                        WindowsDisplayScreen(
+                                            state = state,
+                                            onToggleTouchMode = viewModel::updateTouchInputMode,
+                                            onToggleFunctionKeys = viewModel::updateShowFunctionKeys,
+                                            onToggleModifier = viewModel::toggleModifier,
+                                            onSendKey = viewModel::dispatchVirtualKey,
+                                            onSendCtrlAltDel = viewModel::sendCtrlAltDel,
+                                            onPointerEvent = viewModel::dispatchPointer,
+                                            onOpenVmSetup = { navigateTo(WindroidDestination.VM.route) }
+                                        )
+                                    }
+
+                                    composable(WindroidDestination.SETTINGS.route) {
+                                        SettingsScreen(
+                                            state = state,
+                                            onThemeChange = viewModel::updateThemeMode,
+                                            onRamChange = viewModel::updateRamMb,
+                                            onCpuCoresChange = viewModel::updateCpuCores,
+                                            onDiskSizeChange = viewModel::updateDiskSizeGb,
+                                            onResolutionChange = viewModel::updateResolution,
+                                            onScalingChange = viewModel::updateScreenScaling,
+                                            onShowFunctionKeysChange = viewModel::updateShowFunctionKeys,
+                                            onStickyModifiersChange = viewModel::updateStickyModifiers,
+                                            onKeyboardHapticsChange = viewModel::updateKeyboardHaptics,
+                                            onTouchInputModeChange = viewModel::updateTouchInputMode,
+                                            onTapToClickChange = viewModel::updateTapToClick,
+                                            onPointerSensitivityChange = viewModel::updatePointerSensitivity,
+                                            onBootPriorityChange = viewModel::updateBootPriority,
+                                            onNotificationsEnabledChange = viewModel::updateNotificationsEnabled,
+                                            onAutoScanIsoChange = viewModel::updateAutoScanIso,
+                                            onRequestNotificationPermission = requestNotificationPermission,
+                                            onGrantIsoFolder = { isoFolderPickerLauncher.launch(null) },
+                                            onRescanIsoFolder = viewModel::rescanIsoFolder,
+                                            onClearIsoFolder = viewModel::clearIsoFolder,
+                                            onSendTestNotification = {
+                                                viewModel.sendTestNotificationAlert()
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Test notification triggered.")
+                                                }
+                                            },
+                                            onResetDefaults = {
+                                                viewModel.resetSettingsToDefaults()
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Settings reset to safe defaults.")
+                                                }
                                             }
-                                        },
-                                        onClearLogs = viewModel::clearLogs
-                                    )
+                                        )
+                                    }
+
+                                    composable(WindroidDestination.DIAGNOSTICS.route) {
+                                        DiagnosticsScreen(
+                                            state = state,
+                                            onSelectLogFilter = viewModel::setLogFilter,
+                                            onCopyReport = {
+                                                val report = viewModel.buildSanitizedDiagnosticReport()
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                clipboard?.setPrimaryClip(
+                                                    ClipData.newPlainText("WINDROID-11 Diagnostic Report", report)
+                                                )
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Diagnostic report copied to clipboard.")
+                                                }
+                                            },
+                                            onClearLogs = viewModel::clearLogs
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -375,13 +552,13 @@ private fun LiquidGlassBottomDock(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp),
+                .widthIn(max = 620.dp),
             shape = RoundedCornerShape(28.dp),
             color = semantic.cardElevated,
             border = BorderStroke(
@@ -396,7 +573,7 @@ private fun LiquidGlassBottomDock(
                     .background(
                         Brush.verticalGradient(listOf(semantic.glassSheenTop, semantic.glassSheenBottom))
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -428,7 +605,7 @@ private fun LiquidGlassBottomDock(
                             .clip(RoundedCornerShape(20.dp))
                             .background(pillColor)
                             .clickable { onSelect(dest.route) }
-                            .padding(vertical = 7.dp, horizontal = 4.dp)
+                            .padding(vertical = 7.dp, horizontal = 2.dp)
                             .testTag(dest.testTag),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -437,12 +614,12 @@ private fun LiquidGlassBottomDock(
                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                             contentDescription = dest.label,
                             tint = contentColor,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = dest.label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             color = contentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -477,7 +654,7 @@ private fun LiquidGlassSideRail(
                     Brush.verticalGradient(listOf(semantic.glassSheenTop, semantic.glassSheenBottom))
                 )
                 .padding(horizontal = 10.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             WindroidDestination.entries.forEach { dest ->
@@ -507,7 +684,7 @@ private fun LiquidGlassSideRail(
                         .clip(RoundedCornerShape(18.dp))
                         .background(pillColor)
                         .clickable { onSelect(dest.route) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
                         .testTag(dest.testTag),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -515,7 +692,7 @@ private fun LiquidGlassSideRail(
                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                         contentDescription = dest.label,
                         tint = contentColor,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(

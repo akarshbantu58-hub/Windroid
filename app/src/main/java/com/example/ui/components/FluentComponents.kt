@@ -2,13 +2,17 @@ package com.example.ui.components
 
 import android.os.Build
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,10 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -296,8 +303,57 @@ fun MetricProgressBar(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    LiquidGlassProgressBar(
+        label = label,
+        progress = progress,
+        accentColor = accentColor,
+        detailText = valueText,
+        showPercentageBadge = false,
+        modifier = modifier
+    )
+}
+
+/**
+ * Premium Liquid Glass animated determinate progress bar featuring spring-interpolated fill,
+ * traveling specular shimmer highlight, glass rim border, and glowing leading-edge pulse.
+ */
+@Composable
+fun LiquidGlassProgressBar(
+    label: String,
+    progress: Float,
+    modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    secondaryColor: Color = MaterialTheme.colorScheme.tertiary,
+    detailText: String? = null,
+    showPercentageBadge: Boolean = true
+) {
     val semantic = LocalWindroidColors.current
     val clamped = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 240f),
+        label = "liquid_progress_fill"
+    )
+    val transition = rememberInfiniteTransition(label = "liquid_progress_shimmer")
+    val shimmerOffset by transition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1700, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_x"
+    )
+    val tipPulse by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tip_pulse"
+    )
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -307,36 +363,236 @@ fun MetricProgressBar(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
+            if (showPercentageBadge) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accentColor.copy(alpha = 0.18f),
+                    border = BorderStroke(
+                        1.dp,
+                        Brush.linearGradient(listOf(semantic.glassRimTopLeft, accentColor.copy(alpha = 0.5f)))
+                    )
+                ) {
+                    Text(
+                        text = "${(animatedProgress * 100f).toInt().coerceIn(0, 100)}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                    )
+                }
+            } else if (!detailText.isNullOrBlank()) {
+                Text(
+                    text = detailText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(7.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(10.dp)
+                .height(14.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(semantic.glassSheenTop)
+                .background(semantic.cardElevated)
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        listOf(semantic.glassRimTopLeft, semantic.glassRimBottomRight)
+                    ),
+                    shape = RoundedCornerShape(999.dp)
+                )
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(clamped)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                accentColor.copy(alpha = 0.78f),
-                                accentColor
-                            )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val radius = CornerRadius(h / 2f, h / 2f)
+
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(semantic.glassSheenTop, semantic.glassSheenBottom)
+                    ),
+                    cornerRadius = radius
+                )
+
+                val fillW = (w * animatedProgress).coerceIn(0f, w)
+                if (fillW > 2f) {
+                    clipRect(left = 0f, top = 0f, right = fillW, bottom = h) {
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = 0.85f),
+                                    secondaryColor,
+                                    accentColor
+                                ),
+                                startX = 0f,
+                                endX = w.coerceAtLeast(1f)
+                            ),
+                            size = Size(fillW, h),
+                            cornerRadius = radius
                         )
+
+                        val bandW = w * 0.28f
+                        val shimmerCenter = w * shimmerOffset
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.42f),
+                                    Color.Transparent
+                                ),
+                                startX = shimmerCenter - bandW / 2f,
+                                endX = shimmerCenter + bandW / 2f
+                            ),
+                            topLeft = Offset.Zero,
+                            size = Size(fillW, h)
+                        )
+
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.55f),
+                                    Color.Transparent
+                                ),
+                                startY = 0f,
+                                endY = h * 0.52f
+                            ),
+                            topLeft = Offset(0f, 1f),
+                            size = Size(fillW, h * 0.48f),
+                            cornerRadius = radius
+                        )
+                    }
+
+                    if (animatedProgress in 0.02f..0.99f) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = tipPulse * 0.85f),
+                                    accentColor.copy(alpha = tipPulse * 0.45f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(fillW, h / 2f),
+                                radius = h * 1.15f
+                            ),
+                            center = Offset(fillW, h / 2f),
+                            radius = h * 1.15f
+                        )
+                    }
+                }
+            }
+        }
+        if (showPercentageBadge && !detailText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = detailText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Premium Liquid Glass indeterminate progress bar with a luminous traveling energy pill.
+ */
+@Composable
+fun LiquidGlassIndeterminateBar(
+    label: String,
+    modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    secondaryColor: Color = MaterialTheme.colorScheme.tertiary,
+    detailText: String? = null
+) {
+    val semantic = LocalWindroidColors.current
+    val transition = rememberInfiniteTransition(label = "liquid_indeterminate")
+    val sweep by transition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "indeterminate_sweep"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(7.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(12.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(semantic.cardElevated)
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        listOf(semantic.glassRimTopLeft, semantic.glassRimBottomRight)
+                    ),
+                    shape = RoundedCornerShape(999.dp)
+                )
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val radius = CornerRadius(h / 2f, h / 2f)
+
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(semantic.glassSheenTop, semantic.glassSheenBottom)
+                    ),
+                    cornerRadius = radius
+                )
+
+                val segmentW = w * 0.42f
+                val center = w * sweep
+                val startX = (center - segmentW / 2f).coerceIn(0f, w)
+                val endX = (center + segmentW / 2f).coerceIn(0f, w)
+                val drawW = (endX - startX).coerceAtLeast(0f)
+                if (drawW > 2f) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                accentColor,
+                                Color.White.copy(alpha = 0.85f),
+                                secondaryColor,
+                                Color.Transparent
+                            ),
+                            startX = center - segmentW / 2f,
+                            endX = center + segmentW / 2f
+                        ),
+                        topLeft = Offset(startX, 0f),
+                        size = Size(drawW, h),
+                        cornerRadius = radius
                     )
+                }
+            }
+        }
+        if (!detailText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = detailText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

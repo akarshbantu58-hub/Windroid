@@ -1,0 +1,196 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email == 'akarshbantu58@gmail.com' &&
+         request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidAppUpdate(data) {
+      return data.active is bool &&
+             data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 30 &&
+             data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 999999 &&
+             data.channel is string && data.channel in ['stable', 'beta', 'qemu-runtime'] &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
+             data.changelog is string && data.changelog.size() >= 3 && data.changelog.size() <= 2000 &&
+             data.ovmfCodeUrl is string && data.ovmfCodeUrl.size() <= 500 &&
+             data.ovmfVarsUrl is string && data.ovmfVarsUrl.size() <= 500 &&
+             data.qemuReleaseUrl is string && data.qemuReleaseUrl.size() <= 500 &&
+             data.qemuReleaseVersion is string && data.qemuReleaseVersion.size() <= 60 &&
+             data.mandatory is bool &&
+             data.publishedByUid is string && data.publishedByUid.size() >= 1 && data.publishedByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserSyncState(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 120 &&
+             data.installedUpdateVersion is string && data.installedUpdateVersion.size() <= 30 &&
+             data.firmwareCached is bool &&
+             data.qemuLinked is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDownloadAuditEntry(data) {
+      return data.packageTitle is string && data.packageTitle.size() >= 1 && data.packageTitle.size() <= 100 &&
+             data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
+             data.artifactType is string && data.artifactType in ['firmware', 'qemu-package', 'app-update'] &&
+             data.status is string && data.status in ['downloading', 'cached', 'failed', 'opened-installer'] &&
+             data.bytesTransferred is int && data.bytesTransferred >= 0 && data.bytesTransferred <= 10737418240 &&
+             data.detail is string && data.detail.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 4. Collection Rules
+    match /app_updates/{updateId} {
+      allow get: if isSignedIn() && isValidId(updateId);
+      allow list: if isSignedIn() && resource.data.active == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(updateId) &&
+                       isValidAppUpdate(incoming()) &&
+                       incoming().publishedByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'active', 'versionName', 'versionCode', 'channel',
+                         'title', 'changelog', 'ovmfCodeUrl', 'ovmfVarsUrl',
+                         'qemuReleaseUrl', 'qemuReleaseVersion', 'mandatory',
+                         'publishedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'active', 'versionName', 'versionCode', 'channel',
+                         'title', 'changelog', 'ovmfCodeUrl', 'ovmfVarsUrl',
+                         'qemuReleaseUrl', 'qemuReleaseVersion', 'mandatory',
+                         'publishedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(updateId) &&
+                       isValidAppUpdate(incoming()) &&
+                       incoming().publishedByUid == existing().publishedByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'active', 'versionName', 'versionCode', 'channel',
+                         'title', 'changelog', 'ovmfCodeUrl', 'ovmfVarsUrl',
+                         'qemuReleaseUrl', 'qemuReleaseVersion', 'mandatory',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(updateId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserSyncState(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'deviceModel',
+                         'installedUpdateVersion', 'firmwareCached',
+                         'qemuLinked', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'deviceModel',
+                         'installedUpdateVersion', 'firmwareCached',
+                         'qemuLinked', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserSyncState(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'deviceModel', 'installedUpdateVersion',
+                         'firmwareCached', 'qemuLinked', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /download_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(logId) &&
+                         isValidDownloadAuditEntry(incoming()) &&
+                         incoming().keys().hasAll([
+                           'packageTitle', 'versionName', 'artifactType',
+                           'status', 'bytesTransferred', 'detail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'packageTitle', 'versionName', 'artifactType',
+                           'status', 'bytesTransferred', 'detail',
+                           'createdAt', 'updatedAt'
+                         ]);
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(logId) &&
+                         isValidDownloadAuditEntry(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (
+                             isOwner(userId) &&
+                             existing().status != 'cached' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'bytesTransferred', 'detail', 'updatedAt'
+                             ])
+                           ) ||
+                           isAdmin()
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+      }
+    }
+  }
+}
