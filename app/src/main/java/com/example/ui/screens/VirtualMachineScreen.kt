@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -25,7 +26,9 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -52,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.BootPriority
 import com.example.domain.model.CheckStatus
+import com.example.domain.model.DiscoveredIsoItem
 import com.example.domain.model.LogLevel
 import com.example.domain.model.VmPowerState
 import com.example.ui.WindroidUiState
@@ -71,6 +75,10 @@ fun VirtualMachineScreen(
     state: WindroidUiState,
     onPickIso: () -> Unit,
     onClearIso: () -> Unit,
+    onGrantIsoFolder: () -> Unit = {},
+    onRescanIsoFolder: () -> Unit = {},
+    onSelectDiscoveredIso: (DiscoveredIsoItem) -> Unit = {},
+    onDownloadFirmware: () -> Unit = {},
     onStartVm: () -> Unit,
     onPauseVm: () -> Unit,
     onResumeVm: () -> Unit,
@@ -295,6 +303,106 @@ fun VirtualMachineScreen(
         item {
             FluentCard {
                 SectionHeader(
+                    title = "Automatic ISO Folder Scanner",
+                    subtitle = "Grant persistent SAF folder access (e.g., Download) to auto-detect .iso images",
+                    icon = Icons.Outlined.Search
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (state.hasFolderAccess) {
+                        "Granted Folder: ${state.settings.isoFolderLabel.ifBlank { "Selected Storage Folder" }}"
+                    } else {
+                        "No folder permission granted yet. Tap below to choose your ISO downloads folder."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                state.folderScanMessage?.let { msg ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onGrantIsoFolder,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("vm_grant_iso_folder_button")
+                    ) {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.hasFolderAccess) "Change Folder" else "Grant ISO Folder")
+                    }
+                    if (state.hasFolderAccess) {
+                        OutlinedButton(
+                            onClick = onRescanIsoFolder,
+                            enabled = !state.isScanningFolder,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vm_rescan_folder_button")
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Rescan Now")
+                        }
+                    }
+                }
+                if (state.isScanningFolder) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Scanning folder for .iso files...", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (state.discoveredIsos.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = semantic.cardBorder)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.discoveredIsos.forEachIndexed { idx, item ->
+                            val isActive = state.isoResult.uriString == item.uriString
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = item.displayName,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "${item.folderLabel} • ${formatBytesHuman(item.sizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { onSelectDiscoveredIso(item) },
+                                    enabled = !isActive,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("vm_use_discovered_iso_$idx")
+                                ) {
+                                    Text(if (isActive) "Attached" else "Use ISO")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            FluentCard {
+                SectionHeader(
                     title = "Virtual Disk & UEFI Boot Order",
                     subtitle = "Persistent virtual storage is never silently wiped on restart",
                     icon = Icons.Outlined.Storage
@@ -332,6 +440,64 @@ fun VirtualMachineScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            FluentCard {
+                SectionHeader(
+                    title = "QEMU Engine & Offline Firmware Cache",
+                    subtitle = "Once cached in app storage & APK native libs, VM boots completely offline",
+                    icon = Icons.Outlined.CloudDownload
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                val qemuBundled = state.engineProbe.qemuBinaryPath != null
+                Text(
+                    text = "QEMU ARM64 Engine: ${if (qemuBundled) "Bundled in APK (Offline Ready)" else "Not bundled in this APK"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (qemuBundled) semantic.success else semantic.warning
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "UEFI Firmware (OVMF): ${if (state.firmwareCachedOffline) "Cached Offline" else "Not Cached Yet"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.firmwareCachedOffline) semantic.success else semantic.warning
+                )
+                if (!qemuBundled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Android 16 SELinux blocks executing binaries downloaded into app storage at runtime. Build via GitHub Actions to bundle libqemu-system-x86_64.so into nativeLibraryDir for full offline execution.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                state.firmwareCacheMessage?.let { msg ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                if (state.isDownloadingFirmware) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Caching UEFI firmware for offline use...", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onDownloadFirmware,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("vm_download_firmware_button")
+                    ) {
+                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.firmwareCachedOffline) "Verify Offline Firmware" else "Download UEFI Firmware")
                     }
                 }
             }

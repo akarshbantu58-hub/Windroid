@@ -10,9 +10,12 @@ import com.example.domain.model.HostSystemInfo
 import com.example.domain.model.IsoInspectionResult
 import com.example.domain.model.VmPowerState
 import com.example.domain.model.WindroidSettings
+import com.example.engine.AndroidQemuEngineBridge
 import com.example.engine.DisconnectedNativeEngineBridge
 import com.example.engine.EngineActionResult
+import com.example.engine.Qcow2DiskProvisioner
 import com.example.engine.VmLaunchRequest
+import com.example.engine.VncSessionClient
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -35,17 +39,15 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `disconnected engine bridge never fakes running state`() = runTest {
-        val bridge = DisconnectedNativeEngineBridge()
+    fun `android qemu bridge honestly reports missing binary and firmware when unbundled`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bridge = AndroidQemuEngineBridge(context)
         val probe = bridge.probeEngineAvailability()
         assertFalse(probe.isNativeEngineLinked)
+        assertTrue(probe.missingComponents.any { it.contains("libqemu-system-x86_64.so") })
 
         val settings = WindroidSettings()
         val iso = IsoInspectionResult(uriString = "content://docs/win11.iso", displayName = "win11.iso", isReadable = true)
-        val args = bridge.buildPlannedQemuCommand(settings, iso)
-        assertTrue(args.contains("q35,accel=tcg"))
-        assertTrue(args.any { it.contains("ide-cd,drive=cd0,bus=ahci.1,bootindex=0") })
-
         val result = bridge.startVm(
             VmLaunchRequest(
                 settings = settings,
@@ -53,13 +55,38 @@ class ExampleRobolectricTest {
                 ovmfCodePath = "OVMF_CODE.fd",
                 ovmfVarsPath = "OVMF_VARS.fd",
                 diskImagePath = settings.virtualDiskPath,
-                qemuArgs = args
+                qemuArgs = bridge.buildPlannedQemuCommand(settings, iso)
             )
         )
         assertTrue(result is EngineActionResult.Failure)
-        assertEquals(EngineConnectionState.DISCONNECTED, bridge.telemetry.value.connectionState)
         assertEquals(VmPowerState.ERROR, bridge.telemetry.value.powerState)
         assertFalse(bridge.telemetry.value.framebufferConnected)
+    }
+
+    @Test
+    fun `qcow2 disk provisioner creates valid sparse image and preserves existing disk`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val diskFile = File(context.cacheDir, "test_win11_${System.nanoTime()}.qcow2")
+        try {
+            val created = Qcow2DiskProvisioner.ensureDiskReady(diskFile, 32, null)
+            assertTrue(created is Qcow2DiskProvisioner.DiskResult.Ready)
+            assertTrue((created as Qcow2DiskProvisioner.DiskResult.Ready).createdNew)
+            assertTrue(Qcow2DiskProvisioner.hasValidQcow2Header(diskFile))
+
+            val preserved = Qcow2DiskProvisioner.ensureDiskReady(diskFile, 32, null)
+            assertTrue(preserved is Qcow2DiskProvisioner.DiskResult.Ready)
+            assertFalse((preserved as Qcow2DiskProvisioner.DiskResult.Ready).createdNew)
+        } finally {
+            diskFile.delete()
+        }
+    }
+
+    @Test
+    fun `vnc client maps special uefi and windows keys to x11 keysyms`() {
+        assertEquals(0xFF1B, VncSessionClient.linuxKeyToX11Keysym("Esc", 1))
+        assertEquals(0xFF0D, VncSessionClient.linuxKeyToX11Keysym("Enter", 28))
+        assertEquals(0xFFBE, VncSessionClient.linuxKeyToX11Keysym("F1", 59))
+        assertEquals(0xFFFF, VncSessionClient.linuxKeyToX11Keysym("Del", 111))
     }
 
     @Test

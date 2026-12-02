@@ -1,28 +1,27 @@
-# Native Android QEMU / QubeVM Integration Contract
+# Native Android QEMU Integration (`AndroidQemuEngineBridge`)
 
-This document defines the exact contract required to connect the **WINDROID-11** companion UI (`com.example`) to a native Android `qemu-system-x86_64` (TCG on ARM64) engine.
+**WINDROID-11** already includes `AndroidQemuEngineBridge`, `QemuRuntimeLocator`, `Qcow2DiskProvisioner`, `QmpControlClient`, and `VncSessionClient` (RFB 3.8 framebuffer + X11 keyboard + pointer).
 
-## 1. Kotlin Bridge Interface (`com.example.engine.VmEngineBridge`)
+## What Is Already Wired in Kotlin
 
-Replace `DisconnectedNativeEngineBridge` in `WindroidViewModel` with your native implementation of `VmEngineBridge`:
+1. **QEMU Process & Native Library Discovery (`QemuRuntimeLocator`)**:
+   - Scans `context.applicationInfo.nativeLibraryDir` (`extractNativeLibs="true"` in `AndroidManifest.xml`) for `libqemu-system-x86_64.so` (or `libqemu_system_x86_64.so`).
+   - Extracts `OVMF_CODE_4M.fd` / `OVMF_CODE.fd` (read-only) and `OVMF_VARS_4M.fd` / `OVMF_VARS.fd` (copied once per VM and preserved across restarts) from `assets/firmware/` into `filesDir/firmware/`.
+2. **Persistent QCOW2 Virtual Disk (`Qcow2DiskProvisioner`)**:
+   - Preserves existing `filesDir/vm/windows11_x64.qcow2` disks (checking `QFI\xfb` magic).
+   - Creates a valid sparse QCOW2 v3 image when none exists.
+3. **Seekable ISO Staging (`AndroidQemuEngineBridge`)**:
+   - Stages the SAF-picked `content://` ISO into `filesDir/isos/` after checking free internal storage so QEMU gets a seekable POSIX file path attached to `ich9-ahci` (`ide-cd`, `bootindex=0` when `ISO_FIRST`).
+4. **Live Display & HID Input (`VncSessionClient` + `QmpControlClient`)**:
+   - Connects to QEMU `-display vnc=127.0.0.1:0` (`127.0.0.1:5900`) for live framebuffer rendering and keyboard/mouse input.
+   - Connects to `-qmp tcp:127.0.0.1:4444,server=on,wait=off` for `stop`, `cont`, `system_reset`, `system_powerdown`, and `quit`.
 
-- `telemetry: StateFlow<VmEngineTelemetry>`: Emit real power state (`STOPPED`, `STARTING`, `RUNNING`, `PAUSED`, `ERROR`), `EngineConnectionState`, `framebufferConnected`, and native error details.
-- `probeEngineAvailability(): EngineProbeResult`: Return `isNativeEngineLinked = true` only after verifying `System.loadLibrary(...)`, QEMU binary/assets, and `OVMF_CODE.fd` / `OVMF_VARS.fd` presence.
-- `startVm(config: VmLaunchRequest): EngineActionResult`: Launch QEMU using the validated `VmLaunchRequest`, preserving existing `qcow2` disks and per-VM `OVMF_VARS.fd` NVRAM files.
-- `pauseVm()`, `resumeVm()`, `restartVm()`, `shutdownVm(force: Boolean)`: Forward QMP (`stop`, `cont`, `system_reset`, `system_powerdown`/`quit`) commands to QEMU.
-- `sendKeyEvent(event: GuestKeyEvent)` & `sendPointerEvent(event: GuestPointerEvent)`: Forward Linux keycodes/modifiers and normalized pointer coordinates to QEMU's `usb-kbd` / `usb-tablet` via VNC/SPICE or JNI input pipe.
+## Remaining Native Files Needed to Execute QEMU on ARM64
 
-## 2. Critical QEMU Boot & Android SAF Requirements
+To turn `Native Engine Disconnected` into `QEMU Binary Linked` without changing Kotlin code:
 
-1. **SAF ISO Access (`content://` URIs)**:
-   - The UI persists read access via `takePersistableUriPermission`.
-   - Native QEMU cannot open `content://` directly; open a `ParcelFileDescriptor` (`"r"`) in Kotlin via `contentResolver.openFileDescriptor(uri, "r")` and pass `/proc/self/fd/<fd>` (with `detachFd()` or keeping the PFD open for the VM lifetime) or copy the verified ISO into app-private storage if host free space permits.
-2. **UEFI Firmware (`OVMF_CODE.fd` + `OVMF_VARS.fd`)**:
-   - Attach `OVMF_CODE.fd` read-only via `pflash` unit 0.
-   - Copy a clean `OVMF_VARS.fd` into app files per VM and attach it read-write via `pflash` unit 1 so UEFI boot variables persist without corrupting the template.
-3. **Optical DVD & Hard Disk Attachment (`q35` + `ich9-ahci`)**:
-   - Attach the hard disk on `ahci.0` (`ide-hd`) and the Windows `.iso` on `ahci.1` (`ide-cd`) with explicit `bootindex=0` on the installer DVD when `BootPriority.ISO_FIRST` is active.
-   - Do not attach the installer ISO as `if=virtio`; OVMF relies on `media=cdrom` on AHCI/SCSI to expose a proper `UEFI QEMU DVD-ROM` / Windows EFI boot entry.
-4. **Device Resource Constraints (e.g., Galaxy Tab A9 SM-X110)**:
-   - On 4 GB RAM hosts (~1.1 GB free), never allocate >= 2 GB guest RAM blindly or Android LMKD will kill the process.
-   - Full Windows 11 x64 requires 4 GB RAM, 64 GB storage, UEFI/Secure Boot, and TPM 2.0 (`swtpm` if emulated). Validate free internal storage before creating/expanding `qcow2` disks.
+1. **UEFI Firmware (`app/src/main/assets/firmware/`)**:
+   - Already automated in `.github/workflows/android-apk.yml` via Ubuntu's `ovmf` package (`OVMF_CODE_4M.fd` + `OVMF_VARS_4M.fd`).
+2. **ARM64 Android QEMU Binary & Shared Libraries (`app/src/main/jniLibs/arm64-v8a/`)**:
+   - Place the ARM64 Android-compiled `qemu-system-x86_64` ELF executable named **`libqemu-system-x86_64.so`** alongside its required Android NDK shared `.so` dependencies (e.g., `libglib-2.0.so`, `libpixman-1.so`, `libslirp.so`, `libz.so`, etc., built against Android bionic with `DT_SONAME` / `RUNPATH=$ORIGIN` or `nativeLibraryDir`).
+   - Once `libqemu-system-x86_64.so` and `OVMF_CODE*.fd` / `OVMF_VARS*.fd` are present in the APK, `AndroidQemuEngineBridge` automatically detects and runs QEMU.

@@ -212,17 +212,18 @@ fun WindowsDisplayScreen(
                 border = BorderStroke(1.dp, semantic.cardBorder),
                 color = Color(0xFF070B14)
             ) {
-                if (state.framebufferConnected) {
-                    // Real native surface / bitmap stream would render here when engine bridge is linked
-                    Box(
+                val activeBitmap = state.framebuffer
+                if (state.framebufferConnected && activeBitmap != null) {
+                    Image(
+                        bitmap = activeBitmap,
+                        contentDescription = "Windows guest display framebuffer",
                         modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Connected Guest Framebuffer (${res.widthPx}×${res.heightPx})",
-                            color = Color.White
-                        )
-                    }
+                        contentScale = when (state.settings.screenScaling) {
+                            ScreenScalingMode.FIT -> ContentScale.Fit
+                            ScreenScalingMode.FILL -> ContentScale.FillBounds
+                            ScreenScalingMode.PIXEL_1_TO_1 -> ContentScale.Inside
+                        }
+                    )
                 } else {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Image(
@@ -551,21 +552,26 @@ private fun KeyCapButton(
     testTag: String
 ) {
     val semantic = LocalWindroidColors.current
+    val borderBrush = Brush.linearGradient(
+        listOf(
+            if (emphasized) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f) else semantic.glassRimTopLeft,
+            semantic.glassRimBottomRight
+        )
+    )
     Surface(
         onClick = onClick,
         modifier = Modifier
             .heightIn(min = 48.dp)
             .widthIn(min = 48.dp)
             .testTag(testTag),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (emphasized) MaterialTheme.colorScheme.primaryContainer else semantic.cardElevated,
-        border = BorderStroke(
-            1.dp,
-            if (emphasized) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else semantic.cardBorder
-        )
+        border = BorderStroke(1.dp, borderBrush)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier
+                .background(Brush.verticalGradient(listOf(semantic.glassSheenTop, semantic.glassSheenBottom)))
+                .padding(horizontal = 11.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -596,18 +602,26 @@ private fun ModifierKeyCap(
     testTag: String
 ) {
     val semantic = LocalWindroidColors.current
+    val borderBrush = Brush.linearGradient(
+        listOf(
+            if (active) Color.White.copy(alpha = 0.75f) else semantic.glassRimTopLeft,
+            if (active) MaterialTheme.colorScheme.primary else semantic.glassRimBottomRight
+        )
+    )
     Surface(
         onClick = onClick,
         modifier = Modifier
             .heightIn(min = 48.dp)
             .widthIn(min = 54.dp)
             .testTag(testTag),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (active) MaterialTheme.colorScheme.primary else semantic.cardElevated,
-        border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else semantic.cardBorder)
+        border = BorderStroke(1.dp, borderBrush)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier
+                .background(Brush.verticalGradient(listOf(semantic.glassSheenTop, semantic.glassSheenBottom)))
+                .padding(horizontal = 11.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {

@@ -9,10 +9,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.HostSystemInspector
 import com.example.data.IsoDocumentManager
+import com.example.data.WindroidNotificationHelper
 import com.example.data.WindroidSettingsRepository
 import com.example.domain.model.BootPriority
 import com.example.domain.model.CheckStatus
 import com.example.domain.model.DiagnosticLogEntry
+import com.example.domain.model.DiscoveredIsoItem
 import com.example.domain.model.DisplayResolution
 import com.example.domain.model.EngineConnectionState
 import com.example.domain.model.HostSystemInfo
@@ -25,9 +27,11 @@ import com.example.domain.model.TouchInputMode
 import com.example.domain.model.ValidationFeedback
 import com.example.domain.model.VmPowerState
 import com.example.domain.model.WindroidSettings
-import com.example.engine.DisconnectedNativeEngineBridge
+import androidx.compose.ui.graphics.ImageBitmap
+import com.example.engine.AndroidQemuEngineBridge
 import com.example.engine.EngineActionResult
 import com.example.engine.EngineProbeResult
+import com.example.engine.FirmwareDownloadManager
 import com.example.engine.GuestKeyEvent
 import com.example.engine.GuestPointerEvent
 import com.example.engine.PointerAction
@@ -73,6 +77,7 @@ data class WindroidUiState(
     val powerState: VmPowerState = VmPowerState.STOPPED,
     val connectionState: EngineConnectionState = EngineConnectionState.DISCONNECTED,
     val framebufferConnected: Boolean = false,
+    val framebuffer: ImageBitmap? = null,
     val lastErrorTitle: String? = null,
     val lastErrorDetail: String? = null,
     val lastErrorRemediation: String? = null,
@@ -83,7 +88,15 @@ data class WindroidUiState(
     val logFilter: LogLevel? = null,
     val modifierStates: ModifierStates = ModifierStates(),
     val lastInputSummary: String = "No guest input dispatched yet.",
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val notificationPermissionGranted: Boolean = false,
+    val hasFolderAccess: Boolean = false,
+    val isScanningFolder: Boolean = false,
+    val discoveredIsos: List<DiscoveredIsoItem> = emptyList(),
+    val folderScanMessage: String? = null,
+    val isDownloadingFirmware: Boolean = false,
+    val firmwareCachedOffline: Boolean = false,
+    val firmwareCacheMessage: String? = null
 )
 
 class WindroidViewModel(
@@ -91,7 +104,9 @@ class WindroidViewModel(
     private val settingsRepository: WindroidSettingsRepository = WindroidSettingsRepository(application),
     private val hostInspector: HostSystemInspector = HostSystemInspector(application),
     private val isoManager: IsoDocumentManager = IsoDocumentManager(application),
-    private val engineBridge: VmEngineBridge = DisconnectedNativeEngineBridge()
+    private val engineBridge: VmEngineBridge = AndroidQemuEngineBridge(application),
+    private val notificationHelper: WindroidNotificationHelper = WindroidNotificationHelper(application),
+    private val firmwareDownloader: FirmwareDownloadManager = FirmwareDownloadManager(application)
 ) : AndroidViewModel(application) {
 
     private val logIdGen = AtomicLong(1L)
@@ -107,10 +122,14 @@ class WindroidViewModel(
     private fun initializeApp() {
         val host = hostInspector.inspectHost()
         val probe = engineBridge.probeEngineAvailability()
+        val notifGranted = notificationHelper.hasNotificationPermission()
+        val fwCached = firmwareDownloader.isFirmwareCachedOffline()
         _uiState.update {
             it.copy(
                 hostInfo = host,
-                engineProbe = probe
+                engineProbe = probe,
+                notificationPermissionGranted = notifGranted,
+                firmwareCachedOffline = fwCached
             )
         }
         appendLog(
@@ -137,9 +156,25 @@ class WindroidViewModel(
         }
 
         viewModelScope.launch {
+            engineBridge.framebuffer.collect { bmp ->
+                _uiState.update { it.copy(framebuffer = bmp) }
+            }
+        }
+
+        viewModelScope.launch {
+            engineBridge.engineLogs.collect { (level, msg) ->
+                appendLog(level, "QEMU", msg)
+            }
+        }
+
+        viewModelScope.launch {
             var didRevalidateInitialUri = false
+            var didRunInitialFolderScan = false
+            var didSendResourceWarning = false
+            var didSyncInitialFirmware = false
             settingsRepository.settingsFlow.collect { settings ->
                 val latestHost = hostInspector.inspectHost()
+                val latestProbe = engineBridge.probeEngineAvailability()
                 val currentIso = _uiState.value.isoResult
                 val syncedIso = if (settings.selectedIsoUri.isBlank()) {
                     IsoInspectionResult()
@@ -151,25 +186,62 @@ class WindroidViewModel(
                     settings = settings,
                     host = latestHost,
                     iso = syncedIso,
-                    engineProbe = probe
+                    engineProbe = latestProbe
                 )
                 val qemuArgs = engineBridge.buildPlannedQemuCommand(settings, syncedIso)
+                val folderGranted = settings.isoFolderUri.isNotBlank() &&
+                    isoManager.hasSavedFolderPermission(settings.isoFolderUri)
 
                 _uiState.update { state ->
                     state.copy(
                         isLoading = false,
                         settings = settings,
                         hostInfo = latestHost,
+                        engineProbe = latestProbe,
                         isoResult = syncedIso,
                         validation = validation,
                         preflightChecks = checks,
-                        plannedQemuCommand = qemuArgs
+                        plannedQemuCommand = qemuArgs,
+                        hasFolderAccess = folderGranted,
+                        notificationPermissionGranted = notificationHelper.hasNotificationPermission(),
+                        firmwareCachedOffline = firmwareDownloader.isFirmwareCachedOffline()
                     )
+                }
+
+                if (!didSyncInitialFirmware) {
+                    didSyncInitialFirmware = true
+                    if (!firmwareDownloader.isFirmwareCachedOffline()) {
+                        downloadOfflineFirmware(autoTriggered = true)
+                    }
                 }
 
                 if (!didRevalidateInitialUri && settings.selectedIsoUri.isNotBlank()) {
                     didRevalidateInitialUri = true
                     revalidateSavedIso(settings.selectedIsoUri)
+                }
+
+                if (!didRunInitialFolderScan && settings.autoScanIsoOnStartup && settings.isoFolderUri.isNotBlank()) {
+                    didRunInitialFolderScan = true
+                    scanSavedIsoFolder(settings.isoFolderUri, autoNotify = true)
+                }
+
+                if (!didSendResourceWarning) {
+                    didSendResourceWarning = true
+                    if ((latestHost.availRamMb < 900 || latestHost.availStorageGb < 4.0) &&
+                        settings.notificationsEnabled
+                    ) {
+                        notificationHelper.notifyResourceWarning(
+                            title = "Low Device Headroom",
+                            detail = String.format(
+                                Locale.US,
+                                "%d MB RAM free, %.2f GB storage free on %s %s.",
+                                latestHost.availRamMb,
+                                latestHost.availStorageGb,
+                                latestHost.manufacturer,
+                                latestHost.model
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -253,6 +325,196 @@ class WindroidViewModel(
         }
     }
 
+    fun refreshNotificationPermission(justRequested: Boolean = false) {
+        val granted = notificationHelper.hasNotificationPermission()
+        _uiState.update { it.copy(notificationPermissionGranted = granted) }
+        if (justRequested) {
+            appendLog(
+                if (granted) LogLevel.INFO else LogLevel.WARN,
+                "Alerts",
+                if (granted) {
+                    "Android notification permission granted for ISO discovery and VM alerts."
+                } else {
+                    "Android notification permission denied; system alerts are muted."
+                }
+            )
+        }
+    }
+
+    fun onIsoFolderSelected(treeUri: Uri?) {
+        if (treeUri == null) {
+            appendLog(LogLevel.INFO, "ISO Scan", "Folder access picker dismissed.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningFolder = true) }
+            appendLog(LogLevel.INFO, "ISO Scan", "Persisting SAF folder access and scanning for .iso images...")
+            val scan = isoManager.persistAndScanFolder(treeUri)
+            settingsRepository.updateSettings {
+                it.copy(
+                    isoFolderUri = scan.folderUriString,
+                    isoFolderLabel = scan.folderLabel
+                )
+            }
+            handleFolderScanResult(scan, autoNotify = true)
+        }
+    }
+
+    fun rescanIsoFolder() {
+        val folderUri = _uiState.value.settings.isoFolderUri
+        if (folderUri.isBlank()) {
+            _uiState.update {
+                it.copy(folderScanMessage = "Grant access to an ISO folder (such as Downloads) first.")
+            }
+            return
+        }
+        scanSavedIsoFolder(folderUri, autoNotify = true)
+    }
+
+    private fun scanSavedIsoFolder(folderUriString: String, autoNotify: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningFolder = true) }
+            val scan = isoManager.rescanSavedFolder(folderUriString)
+            handleFolderScanResult(scan, autoNotify = autoNotify)
+        }
+    }
+
+    private suspend fun handleFolderScanResult(
+        scan: com.example.data.FolderScanResult,
+        autoNotify: Boolean
+    ) {
+        val summary = when {
+            scan.errorMessage != null -> scan.errorMessage
+            scan.items.isEmpty() -> "No .iso files found in ${scan.folderLabel}."
+            else -> "Found ${scan.items.size} ISO file(s) in ${scan.folderLabel}."
+        }
+        _uiState.update {
+            it.copy(
+                isScanningFolder = false,
+                hasFolderAccess = scan.hasPermission,
+                discoveredIsos = scan.items,
+                folderScanMessage = summary
+            )
+        }
+        appendLog(
+            if (scan.errorMessage != null) LogLevel.WARN else LogLevel.INFO,
+            "ISO Scan",
+            summary
+        )
+
+        if (autoNotify && _uiState.value.settings.notificationsEnabled && scan.errorMessage == null) {
+            notificationHelper.notifyIsoScanResult(
+                isoCount = scan.items.size,
+                firstIsoName = scan.items.firstOrNull()?.displayName,
+                folderLabel = scan.folderLabel
+            )
+        }
+
+        if (!_uiState.value.isoResult.isSelected && scan.items.isNotEmpty()) {
+            val first = scan.items.first()
+            appendLog(LogLevel.INFO, "ISO Scan", "Auto-attaching discovered ISO: ${first.displayName}")
+            val inspected = isoManager.inspectAndPersistUri(Uri.parse(first.uriString))
+            settingsRepository.updateSettings {
+                it.copy(
+                    selectedIsoUri = inspected.uriString,
+                    selectedIsoName = inspected.displayName,
+                    selectedIsoSizeBytes = inspected.sizeBytes
+                )
+            }
+            updateIsoState(inspected)
+        }
+    }
+
+    fun selectDiscoveredIso(item: DiscoveredIsoItem) {
+        onIsoSelected(Uri.parse(item.uriString))
+    }
+
+    fun clearIsoFolder() {
+        viewModelScope.launch {
+            settingsRepository.updateSettings {
+                it.copy(isoFolderUri = "", isoFolderLabel = "")
+            }
+            _uiState.update {
+                it.copy(
+                    hasFolderAccess = false,
+                    discoveredIsos = emptyList(),
+                    folderScanMessage = "Cleared saved ISO scan folder."
+                )
+            }
+            appendLog(LogLevel.INFO, "ISO Scan", "Cleared saved ISO folder permission reference.")
+        }
+    }
+
+    fun sendTestNotificationAlert() {
+        val state = _uiState.value
+        val granted = notificationHelper.hasNotificationPermission()
+        _uiState.update { it.copy(notificationPermissionGranted = granted) }
+        if (!granted) {
+            appendLog(LogLevel.WARN, "Alerts", "Cannot post test alert: POST_NOTIFICATIONS permission not granted.")
+            return
+        }
+        if (!state.settings.notificationsEnabled) {
+            appendLog(LogLevel.WARN, "Alerts", "Enable Notification Alerts toggle first to send alerts.")
+            return
+        }
+        notificationHelper.notifyVmStatus(
+            title = "Windroid 11 Alerts Active",
+            detail = "You will be notified about discovered Windows ISOs, VM startup errors, and low host RAM/storage."
+        )
+        appendLog(LogLevel.INFO, "Alerts", "Test notification posted to Android notification shade.")
+    }
+
+    fun downloadOfflineFirmware(autoTriggered: Boolean = false) {
+        if (_uiState.value.isDownloadingFirmware) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloadingFirmware = true,
+                    firmwareCacheMessage = "Checking / downloading EDK2 OVMF UEFI firmware..."
+                )
+            }
+            val result = firmwareDownloader.ensureOfflineFirmware { stepMsg ->
+                _uiState.update { it.copy(firmwareCacheMessage = stepMsg) }
+            }
+            val updatedProbe = engineBridge.probeEngineAvailability()
+            val cached = firmwareDownloader.isFirmwareCachedOffline()
+
+            val (logLevel, message) = when (result) {
+                is FirmwareDownloadManager.DownloadResult.AlreadyCached -> LogLevel.INFO to result.detail
+                is FirmwareDownloadManager.DownloadResult.Downloaded -> LogLevel.INFO to result.detail
+                is FirmwareDownloadManager.DownloadResult.Failed -> LogLevel.WARN to result.reason
+            }
+
+            _uiState.update { state ->
+                val checks = HostSystemInspector.buildPreflightChecks(
+                    settings = state.settings,
+                    host = state.hostInfo,
+                    iso = state.isoResult,
+                    engineProbe = updatedProbe
+                )
+                state.copy(
+                    isDownloadingFirmware = false,
+                    firmwareCachedOffline = cached,
+                    firmwareCacheMessage = message,
+                    engineProbe = updatedProbe,
+                    preflightChecks = checks
+                )
+            }
+            appendLog(logLevel, "Firmware", message)
+
+            if (result is FirmwareDownloadManager.DownloadResult.Downloaded &&
+                _uiState.value.settings.notificationsEnabled
+            ) {
+                notificationHelper.notifyVmStatus(
+                    title = "UEFI Firmware Cached Offline",
+                    detail = "OVMF_CODE.fd and OVMF_VARS.fd are saved locally and ready for offline use."
+                )
+            } else if (!autoTriggered && result is FirmwareDownloadManager.DownloadResult.Failed) {
+                appendLog(LogLevel.WARN, "Firmware", "Connect to internet once to cache OVMF firmware, then use offline.")
+            }
+        }
+    }
+
     private fun updateIsoState(result: IsoInspectionResult) {
         _uiState.update { state ->
             val checks = HostSystemInspector.buildPreflightChecks(
@@ -309,6 +571,9 @@ class WindroidViewModel(
                         )
                     }
                     appendLog(LogLevel.INFO, "VM", result.message)
+                    if (_uiState.value.settings.notificationsEnabled) {
+                        notificationHelper.notifyVmStatus("VM Session Active", result.message)
+                    }
                 }
                 is EngineActionResult.Failure -> {
                     recordVmError(
@@ -472,6 +737,8 @@ class WindroidViewModel(
     fun updateTapToClick(enabled: Boolean) = persist { it.copy(tapToClick = enabled) }
     fun updatePointerSensitivity(value: Float) = persist { it.copy(pointerSensitivity = value.coerceIn(0.4f, 2.5f)) }
     fun updateBootPriority(priority: BootPriority) = persist { it.copy(bootPriority = priority) }
+    fun updateAutoScanIso(enabled: Boolean) = persist { it.copy(autoScanIsoOnStartup = enabled) }
+    fun updateNotificationsEnabled(enabled: Boolean) = persist { it.copy(notificationsEnabled = enabled) }
 
     fun resetSettingsToDefaults() {
         viewModelScope.launch {
@@ -549,6 +816,9 @@ class WindroidViewModel(
             )
         }
         appendLog(LogLevel.ERROR, "VM", "$title — $detail ($remediation)")
+        if (_uiState.value.settings.notificationsEnabled) {
+            notificationHelper.notifyVmError(title, detail)
+        }
     }
 
     private fun appendLog(level: LogLevel, source: String, message: String) {

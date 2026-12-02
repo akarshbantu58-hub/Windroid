@@ -22,7 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -74,6 +76,9 @@ fun DashboardScreen(
     onOpenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onRefreshTelemetry: () -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
+    onGrantIsoFolder: () -> Unit = {},
+    onRescanIsoFolder: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalWindroidColors.current
@@ -140,7 +145,11 @@ fun DashboardScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
-                border = androidx.compose.foundation.BorderStroke(1.dp, semantic.cardBorder)
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    Brush.linearGradient(listOf(semantic.glassRimTopLeft, semantic.glassRimBottomRight))
+                ),
+                shadowElevation = 12.dp
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Image(
@@ -155,8 +164,8 @@ fun DashboardScreen(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xCC0B1220),
-                                        Color(0xEB0B1220)
+                                        Color(0x99081022),
+                                        Color(0xD9060B16)
                                     )
                                 )
                             )
@@ -250,6 +259,84 @@ fun DashboardScreen(
                     message = "This companion app validates host telemetry, ISO documents, settings, and input contracts, but cannot boot Windows until native QEMU/QubeVM JNI libraries and OVMF firmware are attached.",
                     severity = CheckStatus.WARN
                 )
+            }
+        }
+
+        item {
+            FluentCard {
+                SectionHeader(
+                    title = "Alerts & Automatic ISO Check",
+                    subtitle = "Stay notified of VM errors, low RAM/storage, and .iso images found in your folder",
+                    icon = Icons.Outlined.NotificationsActive
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = buildString {
+                        append("Notifications: ")
+                        append(if (state.notificationPermissionGranted) "Allowed" else "Permission needed")
+                        append("  •  ISO Folder: ")
+                        append(
+                            if (state.hasFolderAccess) {
+                                state.settings.isoFolderLabel.ifBlank { "Granted" }
+                            } else {
+                                "Not granted"
+                            }
+                        )
+                        if (state.discoveredIsos.isNotEmpty()) {
+                            append(" (${state.discoveredIsos.size} ISO found)")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                state.folderScanMessage?.let { msg ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!state.notificationPermissionGranted) {
+                        Button(
+                            onClick = onRequestNotificationPermission,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("dashboard_enable_notifications_button")
+                        ) {
+                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Enable Alerts")
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = onGrantIsoFolder,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("dashboard_grant_iso_folder_button")
+                    ) {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.hasFolderAccess) "Change ISO Folder" else "Grant ISO Folder")
+                    }
+                    if (state.hasFolderAccess) {
+                        OutlinedButton(
+                            onClick = onRescanIsoFolder,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("dashboard_rescan_iso_button")
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan Now")
+                        }
+                    }
+                }
             }
         }
 

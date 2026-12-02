@@ -14,12 +14,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,8 +42,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.model.BootPriority
 import com.example.domain.model.CheckStatus
 import com.example.domain.model.DisplayResolution
@@ -68,6 +78,13 @@ fun SettingsScreen(
     onTapToClickChange: (Boolean) -> Unit,
     onPointerSensitivityChange: (Float) -> Unit,
     onBootPriorityChange: (BootPriority) -> Unit,
+    onNotificationsEnabledChange: (Boolean) -> Unit = {},
+    onAutoScanIsoChange: (Boolean) -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onGrantIsoFolder: () -> Unit = {},
+    onRescanIsoFolder: () -> Unit = {},
+    onClearIsoFolder: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
     onResetDefaults: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -344,6 +361,97 @@ fun SettingsScreen(
             }
         }
 
+        // Notifications & ISO Auto-Scan
+        item {
+            FluentCard {
+                SectionHeader(
+                    title = "Notifications & ISO Auto-Scan",
+                    subtitle = "Scoped-storage folder scanning and Android system alerts",
+                    icon = Icons.Outlined.NotificationsActive
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingSwitchRow(
+                    title = "Notification Alerts",
+                    subtitle = "Post Android alerts for discovered ISOs, VM failures, and low RAM/storage",
+                    checked = settings.notificationsEnabled,
+                    onCheckedChange = onNotificationsEnabledChange,
+                    testTag = "settings_notifications_switch"
+                )
+                SettingSwitchRow(
+                    title = "Auto-Scan ISO Folder on Launch",
+                    subtitle = "Automatically inspect granted folder for .iso files when Windroid 11 opens",
+                    checked = settings.autoScanIsoOnStartup,
+                    onCheckedChange = onAutoScanIsoChange,
+                    testTag = "settings_autoscan_switch"
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Notification Permission: ${if (state.notificationPermissionGranted) "Granted" else "Not Granted"}  •  Folder: ${if (state.hasFolderAccess) settings.isoFolderLabel.ifBlank { "Granted" } else "None"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!state.notificationPermissionGranted) {
+                        Button(
+                            onClick = onRequestNotificationPermission,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_grant_notifications_button")
+                        ) {
+                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Grant Notification Permission")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onSendTestNotification,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_test_notification_button")
+                        ) {
+                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Send Test Alert")
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = onGrantIsoFolder,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_grant_iso_folder_button")
+                    ) {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.hasFolderAccess) "Change ISO Folder" else "Grant ISO Folder")
+                    }
+                    if (state.hasFolderAccess) {
+                        OutlinedButton(
+                            onClick = onRescanIsoFolder,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_rescan_iso_button")
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Rescan")
+                        }
+                        OutlinedButton(
+                            onClick = onClearIsoFolder,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_clear_iso_folder_button")
+                        ) {
+                            Text("Clear Folder")
+                        }
+                    }
+                }
+            }
+        }
+
         // Theme & Reset
         item {
             FluentCard {
@@ -378,6 +486,40 @@ fun SettingsScreen(
                     Icon(Icons.Outlined.Restore, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Reset Settings to Defaults")
+                }
+            }
+        }
+
+        // Developer & Instagram
+        item {
+            val uriHandler = LocalUriHandler.current
+            val instagramUrl = stringResource(id = R.string.developer_instagram_url)
+            FluentCard {
+                SectionHeader(
+                    title = stringResource(id = R.string.developer_section_title),
+                    subtitle = stringResource(id = R.string.developer_section_subtitle),
+                    icon = Icons.Outlined.Person
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Developer Name: ${stringResource(id = R.string.developer_name_value)}",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = {
+                        runCatching { uriHandler.openUri(instagramUrl) }
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_developer_instagram_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = "Open Instagram profile"
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(id = R.string.developer_instagram_button))
                 }
             }
         }

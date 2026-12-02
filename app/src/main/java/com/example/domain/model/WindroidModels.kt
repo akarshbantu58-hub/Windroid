@@ -48,6 +48,13 @@ enum class BootPriority(val label: String, val summary: String) {
     DISK_FIRST("Virtual Hard Disk First (Disk → DVD)", "Use after Windows Setup copies files")
 }
 
+data class DiscoveredIsoItem(
+    val uriString: String,
+    val displayName: String,
+    val sizeBytes: Long,
+    val folderLabel: String
+)
+
 data class IsoInspectionResult(
     val uriString: String = "",
     val displayName: String = "",
@@ -106,7 +113,11 @@ data class WindroidSettings(
     val bootPriority: BootPriority = BootPriority.ISO_FIRST,
     val selectedIsoUri: String = "",
     val selectedIsoName: String = "",
-    val selectedIsoSizeBytes: Long = 0L
+    val selectedIsoSizeBytes: Long = 0L,
+    val isoFolderUri: String = "",
+    val isoFolderLabel: String = "",
+    val autoScanIsoOnStartup: Boolean = true,
+    val notificationsEnabled: Boolean = true
 )
 
 enum class LogLevel(val badge: String) {

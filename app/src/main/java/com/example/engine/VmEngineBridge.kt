@@ -1,28 +1,34 @@
 package com.example.engine
 
+import androidx.compose.ui.graphics.ImageBitmap
 import com.example.domain.model.BootPriority
 import com.example.domain.model.DisplayResolution
 import com.example.domain.model.EngineConnectionState
 import com.example.domain.model.IsoInspectionResult
+import com.example.domain.model.LogLevel
 import com.example.domain.model.TouchInputMode
 import com.example.domain.model.VmPowerState
 import com.example.domain.model.WindroidSettings
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * Documented Native QEMU / QubeVM Engine Contract.
  *
- * The Android Kotlin/JNI virtualization backend implements this interface to wire
+ * The Android Kotlin/JNI/Process virtualization backend implements this interface to wire
  * `qemu-system-x86_64` (TCG on ARM64), OVMF UEFI firmware, virtual storage,
- * framebuffer streaming (VNC/SPICE/Surface), and HID keyboard/mouse injection
+ * framebuffer streaming (VNC/Surface), and HID keyboard/mouse injection
  * into the WINDROID-11 companion UI.
  */
 interface VmEngineBridge {
     val telemetry: StateFlow<VmEngineTelemetry>
+    val framebuffer: StateFlow<ImageBitmap?>
+    val engineLogs: Flow<Pair<LogLevel, String>>
 
-    /** Returns true only if the native QEMU/QubeVM shared libraries and OVMF assets are linked. */
+    /** Returns true only if the native QEMU binary/library and OVMF assets are linked. */
     fun probeEngineAvailability(): EngineProbeResult
 
     /** Validates and builds the exact QEMU argument list for the current configuration. */
@@ -63,7 +69,10 @@ data class VmEngineTelemetry(
 data class EngineProbeResult(
     val isNativeEngineLinked: Boolean,
     val missingComponents: List<String>,
-    val summary: String
+    val summary: String,
+    val qemuBinaryPath: String? = null,
+    val ovmfCodeReady: Boolean = false,
+    val ovmfVarsReady: Boolean = false
 )
 
 sealed class EngineActionResult {
@@ -106,8 +115,7 @@ enum class PointerButton {
 }
 
 /**
- * Honest default implementation used when the native QEMU/QubeVM JNI library
- * is not compiled into the APK. Never fakes VM boot or framebuffer output.
+ * Honest fallback implementation used in tests or when no native engine is supplied.
  */
 class DisconnectedNativeEngineBridge : VmEngineBridge {
 
@@ -121,13 +129,17 @@ class DisconnectedNativeEngineBridge : VmEngineBridge {
     )
     override val telemetry: StateFlow<VmEngineTelemetry> = _telemetry.asStateFlow()
 
+    private val _framebuffer = MutableStateFlow<ImageBitmap?>(null)
+    override val framebuffer: StateFlow<ImageBitmap?> = _framebuffer.asStateFlow()
+
+    override val engineLogs: Flow<Pair<LogLevel, String>> = emptyFlow()
+
     override fun probeEngineAvailability(): EngineProbeResult {
         return EngineProbeResult(
             isNativeEngineLinked = false,
             missingComponents = listOf(
-                "libqubevm_jni.so / qemu-system-x86_64 native binary",
-                "OVMF_CODE.fd & writable OVMF_VARS.fd UEFI firmware assets",
-                "VNC / Surface framebuffer bridge & HID input pipe"
+                "libqemu-system-x86_64.so in jniLibs/arm64-v8a",
+                "OVMF_CODE.fd & writable OVMF_VARS.fd UEFI firmware assets"
             ),
             summary = "Native Android QEMU engine is not connected in this companion build."
         )
@@ -144,9 +156,10 @@ class DisconnectedNativeEngineBridge : VmEngineBridge {
         return listOf(
             "qemu-system-x86_64",
             "-machine", "q35,accel=tcg",
-            "-cpu", "qemu64,+ssse3,+sse4.1,+sse4.2",
+            "-cpu", "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+cx16,+lahf_lm",
             "-smp", "cores=${settings.cpuCores}",
             "-m", "${settings.ramMb}M",
+            "-rtc", "base=localtime",
             "-drive", "if=pflash,format=raw,readonly=on,file=OVMF_CODE.fd",
             "-drive", "if=pflash,format=raw,file=OVMF_VARS.fd",
             "-device", "ich9-ahci,id=ahci",
@@ -174,14 +187,12 @@ class DisconnectedNativeEngineBridge : VmEngineBridge {
         return EngineActionResult.Failure(
             code = "ERR_NATIVE_ENGINE_MISSING",
             message = errorMsg,
-            remediation = "Link libqubevm_jni.so, bundle OVMF_CODE.fd/OVMF_VARS.fd, and register a real VmEngineBridge implementation (see docs/NATIVE_INTEGRATION.md)."
+            remediation = "Bundle ARM64 libqemu-system-x86_64.so in app/src/main/jniLibs/arm64-v8a/ and OVMF_CODE.fd/OVMF_VARS.fd in assets/firmware/."
         )
     }
 
     override suspend fun pauseVm(): EngineActionResult = notRunningFailure("pause")
-
     override suspend fun resumeVm(): EngineActionResult = notRunningFailure("resume")
-
     override suspend fun restartVm(): EngineActionResult = notRunningFailure("restart")
 
     override suspend fun shutdownVm(force: Boolean): EngineActionResult {

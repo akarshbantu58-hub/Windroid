@@ -2,29 +2,30 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Fluent 2 Windows 11 Inspired Dark Palette (Default)
-val FluentMidnight = Color(0xFF0B1220)
-val FluentMicaDark = Color(0xFF111827)
-val FluentAcrylicDark = Color(0xFF182235)
-val FluentCardElevatedDark = Color(0xFF1F2B42)
-val FluentBorderDark = Color(0xFF2D3C56)
+// Liquid Glass Dark Palette (Default)
+val FluentMidnight = Color(0xFF060B16)
+val FluentMicaDark = Color(0xFF0C1426)
+val FluentAcrylicDark = Color(0x94121E36) // Translucent glass fill
+val FluentCardElevatedDark = Color(0xB3192948)
+val FluentBorderDark = Color(0x47FFFFFF)
 
 val FluentAzureBright = Color(0xFF60CDFF)
 val FluentAzurePrimary = Color(0xFF389BFF)
 val FluentTealAccent = Color(0xFF2DD4BF)
-val FluentTextPrimaryDark = Color(0xFFF3F6FC)
-val FluentTextSecondaryDark = Color(0xFF9FB0C7)
+val FluentVioletAccent = Color(0xFF818CF8)
+val FluentTextPrimaryDark = Color(0xFFF8FAFC)
+val FluentTextSecondaryDark = Color(0xFFB4C5DD)
 
-// Fluent 2 Windows 11 Inspired Light Palette
-val FluentMicaLight = Color(0xFFF2F5FA)
-val FluentSurfaceLight = Color(0xFFFFFFFF)
-val FluentCardElevatedLight = Color(0xFFE9EFF7)
-val FluentBorderLight = Color(0xFFD0DAE8)
+// Liquid Glass Light Palette
+val FluentMicaLight = Color(0xFFEAF1FB)
+val FluentSurfaceLight = Color(0xB8FFFFFF) // Frosted glacial glass
+val FluentCardElevatedLight = Color(0xD9FFFFFF)
+val FluentBorderLight = Color(0x99FFFFFF)
 
 val FluentAzureDeep = Color(0xFF0067C0)
 val FluentTealDeep = Color(0xFF0F766E)
-val FluentTextPrimaryLight = Color(0xFF101828)
-val FluentTextSecondaryLight = Color(0xFF475467)
+val FluentTextPrimaryLight = Color(0xFF0F172A)
+val FluentTextSecondaryLight = Color(0xFF475569)
 
 // Semantic Status Colors
 val StatusSuccessDark = Color(0xFF34D399)

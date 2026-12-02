@@ -52,6 +52,19 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Install QEMU bundler dependencies & OVMF firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf binutils ovmf python3 unzip
+
+      - name: Bundle ARM64 QEMU x86_64 & OVMF UEFI firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/bundle_qemu_android.py --project-root .
+
       - name: Generate CI debug keystore
         shell: bash
         run: |
@@ -64,17 +77,27 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:testDebugUnitTest --tests com.example.WindroidUnitTest
+
       - name: Build debug APK
         shell: bash
         run: |
           set -euo pipefail
           gradle --no-daemon assembleDebug
 
-      - name: Verify APK exists
+      - name: Verify APK, QEMU binary, and OVMF assets
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)"
+          APK_PATH="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$APK_PATH"
+          unzip -l "$APK_PATH" | grep -q "lib/arm64-v8a/libqemu-system-x86_64.so"
+          unzip -l "$APK_PATH" | grep -q "assets/firmware/OVMF_CODE_4M.fd"
+          unzip -l "$APK_PATH" | grep -q "assets/firmware/OVMF_VARS_4M.fd"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

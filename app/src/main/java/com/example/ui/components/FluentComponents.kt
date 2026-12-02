@@ -1,12 +1,22 @@
 package com.example.ui.components
 
+import android.os.Build
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,17 +32,20 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -44,28 +57,122 @@ import com.example.domain.model.VmPowerState
 import com.example.ui.theme.LocalWindroidColors
 import java.util.Locale
 
+/**
+ * Full-bleed ambient Liquid Glass mesh backdrop with softly drifting luminous orbs.
+ * Translucent glass panels above this layer naturally refract depth and color.
+ */
+@Composable
+fun LiquidGlassBackdrop(modifier: Modifier = Modifier) {
+    val semantic = LocalWindroidColors.current
+    val transition = rememberInfiniteTransition(label = "liquid_orbs")
+    val driftA by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "driftA"
+    )
+    val driftB by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 19000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "driftB"
+    )
+
+    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(48.dp)
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(blurModifier)
+        ) {
+            val w = size.width
+            val h = size.height
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(semantic.orbPrimary, Color.Transparent),
+                    center = Offset(w * (0.18f + 0.14f * driftA), h * (0.16f + 0.08f * driftB)),
+                    radius = w * 0.65f
+                ),
+                center = Offset(w * (0.18f + 0.14f * driftA), h * (0.16f + 0.08f * driftB)),
+                radius = w * 0.65f
+            )
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(semantic.orbSecondary, Color.Transparent),
+                    center = Offset(w * (0.85f - 0.18f * driftB), h * (0.42f + 0.12f * driftA)),
+                    radius = w * 0.58f
+                ),
+                center = Offset(w * (0.85f - 0.18f * driftB), h * (0.42f + 0.12f * driftA)),
+                radius = w * 0.58f
+            )
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(semantic.orbTertiary, Color.Transparent),
+                    center = Offset(w * (0.35f + 0.25f * driftA), h * (0.85f - 0.10f * driftB)),
+                    radius = w * 0.60f
+                ),
+                center = Offset(w * (0.35f + 0.25f * driftA), h * (0.85f - 0.10f * driftB)),
+                radius = w * 0.60f
+            )
+        }
+    }
+}
+
 @Composable
 fun FluentCard(
     modifier: Modifier = Modifier,
     elevated: Boolean = false,
     borderColor: Color? = null,
+    shape: Shape = MaterialTheme.shapes.medium,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val semantic = LocalWindroidColors.current
     val bg = if (elevated) semantic.cardElevated else semantic.cardSurface
-    val stroke = borderColor ?: semantic.cardBorder
+    val borderBrush = if (borderColor != null) {
+        Brush.linearGradient(listOf(borderColor, borderColor.copy(alpha = 0.35f)))
+    } else {
+        Brush.linearGradient(listOf(semantic.glassRimTopLeft, semantic.glassRimBottomRight))
+    }
 
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
+        shape = shape,
         color = bg,
-        border = BorderStroke(1.dp, stroke),
-        tonalElevation = if (elevated) 2.dp else 0.dp
+        border = BorderStroke(1.dp, borderBrush),
+        shadowElevation = if (elevated) 10.dp else 4.dp
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            content = content
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(semantic.glassSheenTop, semantic.glassSheenBottom)
+                    )
+                )
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                content = content
+            )
+        }
     }
 }
 
@@ -81,13 +188,21 @@ fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f))
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -146,11 +261,14 @@ fun StatusPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = accent.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))
+        color = accent.copy(alpha = 0.16f),
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(listOf(Color.White.copy(alpha = 0.35f), accent.copy(alpha = 0.45f)))
+        )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -178,6 +296,8 @@ fun MetricProgressBar(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val semantic = LocalWindroidColors.current
+    val clamped = progress.coerceIn(0f, 1f)
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -197,16 +317,28 @@ fun MetricProgressBar(
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
-        LinearProgressIndicator(
-            progress = { progress.coerceIn(0f, 1f) },
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(999.dp)),
-            color = accentColor,
-            trackColor = accentColor.copy(alpha = 0.16f),
-            strokeCap = StrokeCap.Round
-        )
+                .height(10.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(semantic.glassSheenTop)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(clamped)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = 0.78f),
+                                accentColor
+                            )
+                        )
+                    )
+            )
+        }
     }
 }
 
@@ -227,8 +359,11 @@ fun AlertBanner(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
-        color = accent.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), accent.copy(alpha = 0.45f)))
+        )
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -265,11 +400,17 @@ fun InfoTipBanner(
     text: String,
     modifier: Modifier = Modifier
 ) {
+    val semantic = LocalWindroidColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f))
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                listOf(semantic.glassRimTopLeft, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            )
+        )
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -305,6 +446,7 @@ fun ConfirmActionDialog(
     val semantic = LocalWindroidColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (semantic.isDark) Color(0xEB132038) else Color(0xF5FFFFFF),
         title = {
             Text(
                 text = title,

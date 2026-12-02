@@ -46,6 +46,10 @@ class WindroidSettingsRepository(private val context: Context) {
         val SELECTED_ISO_URI = stringPreferencesKey("selected_iso_uri")
         val SELECTED_ISO_NAME = stringPreferencesKey("selected_iso_name")
         val SELECTED_ISO_SIZE_BYTES = longPreferencesKey("selected_iso_size_bytes")
+        val ISO_FOLDER_URI = stringPreferencesKey("iso_folder_uri")
+        val ISO_FOLDER_LABEL = stringPreferencesKey("iso_folder_label")
+        val AUTO_SCAN_ISO = booleanPreferencesKey("auto_scan_iso")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
     }
 
     val settingsFlow: Flow<WindroidSettings> = context.windroidDataStore.data
@@ -56,67 +60,11 @@ class WindroidSettingsRepository(private val context: Context) {
                 throw exception
             }
         }
-        .map { prefs ->
-            WindroidSettings(
-                themeMode = enumOrDefault(prefs[Keys.THEME_MODE], ThemeMode.DARK),
-                ramMb = (prefs[Keys.RAM_MB] ?: 1024).coerceIn(512, 8192),
-                cpuCores = (prefs[Keys.CPU_CORES] ?: 2).coerceIn(1, 16),
-                virtualDiskSizeGb = (prefs[Keys.DISK_SIZE_GB] ?: 32).coerceIn(8, 256),
-                virtualDiskPath = prefs[Keys.DISK_PATH] ?: "vm/windows11_x64.qcow2",
-                displayResolution = enumOrDefault(
-                    prefs[Keys.DISPLAY_RESOLUTION],
-                    DisplayResolution.WXGA_1280x800
-                ),
-                screenScaling = enumOrDefault(
-                    prefs[Keys.SCREEN_SCALING],
-                    ScreenScalingMode.FIT
-                ),
-                showFunctionKeys = prefs[Keys.SHOW_FUNCTION_KEYS] ?: true,
-                stickyModifiers = prefs[Keys.STICKY_MODIFIERS] ?: true,
-                keyboardHaptics = prefs[Keys.KEYBOARD_HAPTICS] ?: true,
-                touchInputMode = enumOrDefault(
-                    prefs[Keys.TOUCH_INPUT_MODE],
-                    TouchInputMode.DIRECT_TOUCH
-                ),
-                tapToClick = prefs[Keys.TAP_TO_CLICK] ?: true,
-                pointerSensitivity = (prefs[Keys.POINTER_SENSITIVITY] ?: 1.0f).coerceIn(0.4f, 2.5f),
-                bootPriority = enumOrDefault(prefs[Keys.BOOT_PRIORITY], BootPriority.ISO_FIRST),
-                selectedIsoUri = prefs[Keys.SELECTED_ISO_URI] ?: "",
-                selectedIsoName = prefs[Keys.SELECTED_ISO_NAME] ?: "",
-                selectedIsoSizeBytes = prefs[Keys.SELECTED_ISO_SIZE_BYTES] ?: 0L
-            )
-        }
+        .map { prefs -> readFromPrefs(prefs) }
 
     suspend fun updateSettings(transform: (WindroidSettings) -> WindroidSettings) {
         context.windroidDataStore.edit { prefs ->
-            val current = WindroidSettings(
-                themeMode = enumOrDefault(prefs[Keys.THEME_MODE], ThemeMode.DARK),
-                ramMb = (prefs[Keys.RAM_MB] ?: 1024).coerceIn(512, 8192),
-                cpuCores = (prefs[Keys.CPU_CORES] ?: 2).coerceIn(1, 16),
-                virtualDiskSizeGb = (prefs[Keys.DISK_SIZE_GB] ?: 32).coerceIn(8, 256),
-                virtualDiskPath = prefs[Keys.DISK_PATH] ?: "vm/windows11_x64.qcow2",
-                displayResolution = enumOrDefault(
-                    prefs[Keys.DISPLAY_RESOLUTION],
-                    DisplayResolution.WXGA_1280x800
-                ),
-                screenScaling = enumOrDefault(
-                    prefs[Keys.SCREEN_SCALING],
-                    ScreenScalingMode.FIT
-                ),
-                showFunctionKeys = prefs[Keys.SHOW_FUNCTION_KEYS] ?: true,
-                stickyModifiers = prefs[Keys.STICKY_MODIFIERS] ?: true,
-                keyboardHaptics = prefs[Keys.KEYBOARD_HAPTICS] ?: true,
-                touchInputMode = enumOrDefault(
-                    prefs[Keys.TOUCH_INPUT_MODE],
-                    TouchInputMode.DIRECT_TOUCH
-                ),
-                tapToClick = prefs[Keys.TAP_TO_CLICK] ?: true,
-                pointerSensitivity = (prefs[Keys.POINTER_SENSITIVITY] ?: 1.0f).coerceIn(0.4f, 2.5f),
-                bootPriority = enumOrDefault(prefs[Keys.BOOT_PRIORITY], BootPriority.ISO_FIRST),
-                selectedIsoUri = prefs[Keys.SELECTED_ISO_URI] ?: "",
-                selectedIsoName = prefs[Keys.SELECTED_ISO_NAME] ?: "",
-                selectedIsoSizeBytes = prefs[Keys.SELECTED_ISO_SIZE_BYTES] ?: 0L
-            )
+            val current = readFromPrefs(prefs)
             val updated = transform(current)
             prefs[Keys.THEME_MODE] = updated.themeMode.name
             prefs[Keys.RAM_MB] = updated.ramMb.coerceIn(512, 8192)
@@ -135,6 +83,10 @@ class WindroidSettingsRepository(private val context: Context) {
             prefs[Keys.SELECTED_ISO_URI] = updated.selectedIsoUri
             prefs[Keys.SELECTED_ISO_NAME] = updated.selectedIsoName
             prefs[Keys.SELECTED_ISO_SIZE_BYTES] = updated.selectedIsoSizeBytes
+            prefs[Keys.ISO_FOLDER_URI] = updated.isoFolderUri
+            prefs[Keys.ISO_FOLDER_LABEL] = updated.isoFolderLabel
+            prefs[Keys.AUTO_SCAN_ISO] = updated.autoScanIsoOnStartup
+            prefs[Keys.NOTIFICATIONS_ENABLED] = updated.notificationsEnabled
         }
     }
 
@@ -144,9 +96,46 @@ class WindroidSettingsRepository(private val context: Context) {
                 virtualDiskPath = current.virtualDiskPath,
                 selectedIsoUri = current.selectedIsoUri,
                 selectedIsoName = current.selectedIsoName,
-                selectedIsoSizeBytes = current.selectedIsoSizeBytes
+                selectedIsoSizeBytes = current.selectedIsoSizeBytes,
+                isoFolderUri = current.isoFolderUri,
+                isoFolderLabel = current.isoFolderLabel
             )
         }
+    }
+
+    private fun readFromPrefs(prefs: Preferences): WindroidSettings {
+        return WindroidSettings(
+            themeMode = enumOrDefault(prefs[Keys.THEME_MODE], ThemeMode.DARK),
+            ramMb = (prefs[Keys.RAM_MB] ?: 1024).coerceIn(512, 8192),
+            cpuCores = (prefs[Keys.CPU_CORES] ?: 2).coerceIn(1, 16),
+            virtualDiskSizeGb = (prefs[Keys.DISK_SIZE_GB] ?: 32).coerceIn(8, 256),
+            virtualDiskPath = prefs[Keys.DISK_PATH] ?: "vm/windows11_x64.qcow2",
+            displayResolution = enumOrDefault(
+                prefs[Keys.DISPLAY_RESOLUTION],
+                DisplayResolution.WXGA_1280x800
+            ),
+            screenScaling = enumOrDefault(
+                prefs[Keys.SCREEN_SCALING],
+                ScreenScalingMode.FIT
+            ),
+            showFunctionKeys = prefs[Keys.SHOW_FUNCTION_KEYS] ?: true,
+            stickyModifiers = prefs[Keys.STICKY_MODIFIERS] ?: true,
+            keyboardHaptics = prefs[Keys.KEYBOARD_HAPTICS] ?: true,
+            touchInputMode = enumOrDefault(
+                prefs[Keys.TOUCH_INPUT_MODE],
+                TouchInputMode.DIRECT_TOUCH
+            ),
+            tapToClick = prefs[Keys.TAP_TO_CLICK] ?: true,
+            pointerSensitivity = (prefs[Keys.POINTER_SENSITIVITY] ?: 1.0f).coerceIn(0.4f, 2.5f),
+            bootPriority = enumOrDefault(prefs[Keys.BOOT_PRIORITY], BootPriority.ISO_FIRST),
+            selectedIsoUri = prefs[Keys.SELECTED_ISO_URI] ?: "",
+            selectedIsoName = prefs[Keys.SELECTED_ISO_NAME] ?: "",
+            selectedIsoSizeBytes = prefs[Keys.SELECTED_ISO_SIZE_BYTES] ?: 0L,
+            isoFolderUri = prefs[Keys.ISO_FOLDER_URI] ?: "",
+            isoFolderLabel = prefs[Keys.ISO_FOLDER_LABEL] ?: "",
+            autoScanIsoOnStartup = prefs[Keys.AUTO_SCAN_ISO] ?: true,
+            notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true
+        )
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
