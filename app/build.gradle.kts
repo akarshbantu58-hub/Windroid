@@ -75,6 +75,11 @@ android {
   }
 }
 
+// CI and local unit tests may run without the app-specific Firebase configuration.
+googleServices {
+  missingGoogleServicesStrategy = MissingGoogleServicesStrategy.IGNORE
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
