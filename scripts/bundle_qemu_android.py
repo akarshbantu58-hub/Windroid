@@ -22,11 +22,14 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-TERMUX_REPO = "https://packages.termux.dev/apt/termux-main"
-PACKAGES_URLS = [
-    f"{TERMUX_REPO}/dists/stable/main/binary-aarch64/Packages.xz",
-    f"{TERMUX_REPO}/dists/stable/main/binary-aarch64/Packages.gz",
-    f"{TERMUX_REPO}/dists/stable/main/binary-aarch64/Packages",
+TERMUX_REPOS = [
+    "https://packages.termux.dev/apt/termux-main",
+    "https://grimler.se/termux/termux-main",
+]
+INDEX_SUFFIXES = [
+    "dists/stable/main/binary-aarch64/Packages.xz",
+    "dists/stable/main/binary-aarch64/Packages.gz",
+    "dists/stable/main/binary-aarch64/Packages",
 ]
 
 SEED_PACKAGES = [
@@ -87,21 +90,27 @@ def download_bytes(url: str) -> bytes:
         return resp.read()
 
 
-def fetch_packages_index() -> dict[str, dict[str, str]]:
+def fetch_packages_index() -> tuple[str, dict[str, dict[str, str]]]:
     raw_text = None
+    chosen_repo = TERMUX_REPOS[0]
     last_err = None
-    for url in PACKAGES_URLS:
-        try:
-            print(f"Downloading Termux package index: {url}")
-            data = download_bytes(url)
-            if url.endswith(".xz"):
-                data = lzma.decompress(data)
-            elif url.endswith(".gz"):
-                data = gzip.decompress(data)
-            raw_text = data.decode("utf-8", errors="replace")
+    for repo in TERMUX_REPOS:
+        for suffix in INDEX_SUFFIXES:
+            url = f"{repo}/{suffix}"
+            try:
+                print(f"Downloading Termux package index: {url}")
+                data = download_bytes(url)
+                if url.endswith(".xz"):
+                    data = lzma.decompress(data)
+                elif url.endswith(".gz"):
+                    data = gzip.decompress(data)
+                raw_text = data.decode("utf-8", errors="replace")
+                chosen_repo = repo
+                break
+            except Exception as exc:
+                last_err = exc
+        if raw_text is not None:
             break
-        except Exception as exc:
-            last_err = exc
     if raw_text is None:
         raise RuntimeError(f"Failed to fetch Termux Packages index: {last_err}")
 
@@ -123,14 +132,15 @@ def fetch_packages_index() -> dict[str, dict[str, str]]:
             packages[pkg] = meta
             if "Provides" in meta:
                 for p in meta["Provides"].split(","):
-                    pname = p.strip().split()[0]
-                    provides_map.setdefault(pname, pkg)
+                    parts = p.strip().split()
+                    if parts:
+                        provides_map.setdefault(parts[0], pkg)
 
     for vname, provider in provides_map.items():
         if vname not in packages:
             packages[vname] = packages[provider]
 
-    return packages
+    return chosen_repo, packages
 
 
 def resolve_dependencies(packages: dict[str, dict[str, str]], seeds: list[str]) -> list[dict[str, str]]:
@@ -152,7 +162,7 @@ def resolve_dependencies(packages: dict[str, dict[str, str]], seeds: list[str]) 
         visited.add(real_name)
         resolved[real_name] = meta
 
-        depends_raw = meta.get("Depends", "")
+        depends_raw = ", ".join(filter(None, [meta.get("Pre-Depends", ""), meta.get("Depends", "")]))
         if not depends_raw:
             continue
         for group in depends_raw.split(","):
@@ -193,13 +203,27 @@ def is_elf_file(path: Path) -> bool:
         return False
 
 
-def index_staged_libs(lib_root: Path) -> dict[str, Path]:
+def resolve_in_sysroot(path: Path, sysroot: Path) -> Path:
+    current = path
+    for _ in range(16):
+        if current.is_symlink():
+            target = Path(os.readlink(current))
+            if target.is_absolute():
+                current = sysroot / str(target).lstrip("/")
+            else:
+                current = current.parent / target
+        else:
+            break
+    return current
+
+
+def index_staged_libs(lib_root: Path, sysroot: Path) -> dict[str, Path]:
     lib_map: dict[str, Path] = {}
     for root, _, files in os.walk(lib_root):
         for fname in files:
             fpath = Path(root) / fname
             if ".so" in fname and (fpath.is_file() or fpath.is_symlink()):
-                real = fpath.resolve()
+                real = resolve_in_sysroot(fpath, sysroot)
                 if real.exists() and real.is_file() and is_elf_file(real):
                     lib_map.setdefault(fname, real)
     return lib_map
@@ -226,11 +250,15 @@ def stage_firmware(share_qemu: Path, out_fw_dir: Path) -> None:
         share_qemu / "edk2-x86_64-code.fd",
         Path("/usr/share/OVMF/OVMF_CODE_4M.fd"),
         Path("/usr/share/OVMF/OVMF_CODE.fd"),
+        Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd"),
+        Path("/usr/share/edk2/x64/OVMF_CODE.fd"),
     ]
     vars_candidates = [
         share_qemu / "edk2-i386-vars.fd",
         Path("/usr/share/OVMF/OVMF_VARS_4M.fd"),
         Path("/usr/share/OVMF/OVMF_VARS.fd"),
+        Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd"),
+        Path("/usr/share/edk2/x64/OVMF_VARS.fd"),
     ]
 
     code_src = next((p for p in code_candidates if p.exists() and p.stat().st_size > 0), None)
@@ -272,7 +300,7 @@ def main() -> int:
             print(f"Error: required tool '{tool}' not found in PATH", file=sys.stderr)
             return 1
 
-    packages = fetch_packages_index()
+    termux_repo, packages = fetch_packages_index()
     deps = resolve_dependencies(packages, SEED_PACKAGES)
     print(f"Resolved {len(deps)} Termux packages for ARM64 QEMU.")
 
@@ -286,7 +314,7 @@ def main() -> int:
         for meta in deps:
             rel_url = meta["Filename"]
             expected_sha = meta.get("SHA256", "")
-            url = f"{TERMUX_REPO}/{rel_url}"
+            url = f"{termux_repo}/{rel_url}"
             deb_path = deb_dir / Path(rel_url).name
             print(f"Fetching {meta['Package']} ({meta.get('Version', '')})...")
             blob = download_bytes(url)
@@ -303,7 +331,7 @@ def main() -> int:
         if not qemu_bin.exists():
             raise RuntimeError(f"qemu-system-x86_64 not found in {usr / 'bin'}")
 
-        staged_libs = index_staged_libs(usr / "lib")
+        staged_libs = index_staged_libs(usr / "lib", sysroot)
 
         # Trace exact DT_NEEDED closure from qemu-system-x86_64 + qemu-img
         needed_closure: dict[str, Path] = {}

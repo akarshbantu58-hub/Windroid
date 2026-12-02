@@ -258,7 +258,7 @@ class AndroidQemuEngineBridge(private val context: Context) : VmEngineBridge {
             val pb = ProcessBuilder(finalArgs).apply {
                 directory(context.filesDir)
                 redirectErrorStream(true)
-                environment()["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
+                environment()["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir.orEmpty()
                 environment()["TMPDIR"] = context.cacheDir.absolutePath
                 environment()["HOME"] = context.filesDir.absolutePath
                 environment()["QEMU_AUDIO_DRV"] = "none"

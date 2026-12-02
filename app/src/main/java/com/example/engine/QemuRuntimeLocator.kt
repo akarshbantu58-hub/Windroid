@@ -15,7 +15,8 @@ class QemuRuntimeLocator(private val context: Context) {
     )
 
     fun findQemuBinary(): File? {
-        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        val nativePath = context.applicationInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: return null
+        val nativeDir = File(nativePath)
         val candidates = listOf(
             "libqemu-system-x86_64.so",
             "libqemu_system_x86_64.so",
@@ -27,7 +28,8 @@ class QemuRuntimeLocator(private val context: Context) {
     }
 
     fun findQemuImgBinary(): File? {
-        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        val nativePath = context.applicationInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: return null
+        val nativeDir = File(nativePath)
         val candidates = listOf("libqemu-img.so", "libqemu_img.so")
         return candidates
             .map { File(nativeDir, it) }
