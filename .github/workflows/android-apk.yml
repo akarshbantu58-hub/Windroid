@@ -33,6 +33,9 @@ jobs:
           set -euo pipefail
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKMANAGER"
+          # sdkmanager exits after accepting licenses, which can close the pipe early.
+          # Ignore the yes producer's SIGPIPE while still checking sdkmanager's status.
+          set +o pipefail
           yes | "$SDKMANAGER" --licenses
 
       - name: Install Android SDK packages
