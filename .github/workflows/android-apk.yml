@@ -85,6 +85,23 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Configure Firebase for Google Sign-In
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GOOGLE_SERVICES_JSON}" ]; then
+            echo "::error::Missing GitHub Actions secret GOOGLE_SERVICES_JSON. Add the Firebase Android google-services.json contents as a repository Actions secret."
+            exit 1
+          fi
+          printf '%s' "${GOOGLE_SERVICES_JSON}" > app/google-services.json
+          python3 -m json.tool app/google-services.json > /dev/null
+          grep -q '"com.aistudio.windroid11.vmcore"' app/google-services.json || {
+            echo "::error::Firebase config does not contain the app package com.aistudio.windroid11.vmcore."
+            exit 1
+          }
+
       - name: Run unit tests
         shell: bash
         run: |
