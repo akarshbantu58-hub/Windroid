@@ -39,6 +39,16 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `firebase firestore database id and google sign in web client id are populated`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val databaseId = context.getString(R.string.firestore_database_id)
+        val webClientId = context.getString(R.string.default_web_client_id)
+        assertTrue(databaseId.isNotBlank())
+        assertTrue(webClientId.isNotBlank())
+        assertTrue(webClientId.endsWith(".apps.googleusercontent.com"))
+    }
+
+    @Test
     fun `android qemu bridge honestly reports missing binary and firmware when unbundled`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val bridge = AndroidQemuEngineBridge(context)

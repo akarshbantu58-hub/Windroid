@@ -58,11 +58,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,11 +105,11 @@ import com.example.ui.screens.OnlineUpdatesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VirtualMachineScreen
 import com.example.ui.screens.WindowsDisplayScreen
-import com.example.ui.screens.authStateFlow
 import com.example.ui.screens.signOutFromWindroid
 import com.example.ui.theme.LocalWindroidColors
 import com.example.ui.theme.WindroidTheme
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -140,19 +143,68 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppNavigation() {
     val auth = remember { Firebase.auth }
-    val currentUser by auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences("windroid_prefs", Context.MODE_PRIVATE)
+    }
+    var skipSignIn by remember {
+        mutableStateOf(prefs.getBoolean("skip_sign_in", false))
+    }
+    var currentUser by remember { mutableStateOf(auth.currentUser) }
+
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose {
+            auth.removeAuthStateListener(listener)
+        }
+    }
 
     WindroidTheme {
         val user = currentUser
-        if (user == null) {
-            AuthScreen(onAuthSuccess = {})
-        } else {
+        if (user == null && !skipSignIn) {
+            AuthScreen(
+                onAuthSuccess = {
+                    prefs.edit().putBoolean("skip_sign_in", false).apply()
+                    skipSignIn = false
+                    currentUser = auth.currentUser
+                },
+                onSkipSignIn = {
+                    prefs.edit().putBoolean("skip_sign_in", true).apply()
+                    skipSignIn = true
+                }
+            )
+        } else if (user != null) {
             key(user.uid) {
                 AuthenticatedWindroidShell(user = user)
             }
+        } else {
+            GuestWindroidShell(
+                onSwitchToSignIn = {
+                    prefs.edit().putBoolean("skip_sign_in", false).apply()
+                    skipSignIn = false
+                }
+            )
         }
     }
+}
+
+@Composable
+private fun GuestWindroidShell(onSwitchToSignIn: () -> Unit) {
+    val context = LocalContext.current
+    val application = context.applicationContext as android.app.Application
+    val windroidViewModel: WindroidViewModel = viewModel(
+        factory = WindroidViewModel.Factory(application)
+    )
+
+    WindroidCompanionApp(
+        viewModel = windroidViewModel,
+        updatesViewModel = null,
+        isGuestMode = true,
+        onSwitchToSignIn = onSwitchToSignIn
+    )
 }
 
 @Composable
@@ -197,15 +249,17 @@ private fun AuthenticatedWindroidShell(user: FirebaseUser) {
 @Composable
 fun WindroidCompanionApp(
     viewModel: WindroidViewModel,
-    updatesViewModel: OnlineUpdatesViewModel? = null
+    updatesViewModel: OnlineUpdatesViewModel? = null,
+    isGuestMode: Boolean = false,
+    onSwitchToSignIn: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val updatesState by updatesViewModel?.updatesState?.collectAsStateWithLifecycle()
-        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Loading) }
+        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Success(emptyList())) }
     val userSyncState by updatesViewModel?.userSyncState?.collectAsStateWithLifecycle()
-        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Loading) }
+        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Success(null)) }
     val downloadLogsState by updatesViewModel?.downloadLogsState?.collectAsStateWithLifecycle()
-        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Loading) }
+        ?: remember { androidx.compose.runtime.mutableStateOf(com.example.data.remote.CloudUiState.Success(emptyList())) }
     val onlineActionState by updatesViewModel?.actionState?.collectAsStateWithLifecycle()
         ?: remember { androidx.compose.runtime.mutableStateOf(com.example.ui.OnlineDownloadUiState()) }
 

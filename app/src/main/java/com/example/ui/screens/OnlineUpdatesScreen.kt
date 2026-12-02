@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Publish
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -252,7 +253,7 @@ fun OnlineUpdatesScreen(
             }
         }
 
-        // Account & Device Cloud Sync Status
+        // Account & Device Cloud Sync Status / Guest Mode
         item {
             FluentCard {
                 Row(
@@ -261,67 +262,93 @@ fun OnlineUpdatesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SectionHeader(
-                        title = "Online Database Account",
-                        subtitle = userEmail ?: displayName ?: "Signed in with Google",
-                        icon = Icons.Outlined.CloudDone,
+                        title = if (userEmail != null) "Online Database Account" else "Offline / Guest Mode",
+                        subtitle = userEmail ?: "Running locally without Google account",
+                        icon = if (userEmail != null) Icons.Outlined.CloudDone else Icons.Outlined.CloudSync,
                         modifier = Modifier.weight(1f)
                     )
                     if (isAdminUser) {
                         StatusPill(label = "Admin", accent = MaterialTheme.colorScheme.primary)
+                    } else if (userEmail == null) {
+                        StatusPill(label = "Local", accent = MaterialTheme.colorScheme.secondary)
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
 
-                when (userSyncState) {
-                    is CloudUiState.Loading -> {
-                        LiquidGlassIndeterminateBar(label = "Syncing device status with Firestore...")
+                if (userEmail == null) {
+                    Text(
+                        text = "You are using Windroid 11 in offline guest mode. Local VM execution, settings, and ISO firmware downloads work fully offline. Sign in with Google anytime to access the online updates database.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("guest_sign_in_button")
+                        ) {
+                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Sign In with Google")
+                        }
                     }
-                    is CloudUiState.Error -> {
-                        AlertBanner(
-                            title = "Sync Error",
-                            message = userSyncState.message,
-                            severity = CheckStatus.WARN
-                        )
+                } else {
+                    when (userSyncState) {
+                        is CloudUiState.Loading -> {
+                            LiquidGlassIndeterminateBar(label = "Syncing device status with Firestore...")
+                        }
+                        is CloudUiState.Error -> {
+                            AlertBanner(
+                                title = "Sync Error",
+                                message = userSyncState.message,
+                                severity = CheckStatus.WARN
+                            )
+                        }
+                        is CloudUiState.Success -> {
+                            val profile = userSyncState.data
+                            Text(
+                                text = if (profile != null) {
+                                    "Device: ${profile.deviceModel} • Installed Version: ${profile.installedUpdateVersion.ifBlank { BuildConfig.VERSION_NAME }}"
+                                } else {
+                                    "Cloud sync ready on Windroid 11 v${BuildConfig.VERSION_NAME}."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    is CloudUiState.Success -> {
-                        val profile = userSyncState.data
-                        Text(
-                            text = if (profile != null) {
-                                "Device: ${profile.deviceModel} • Installed Version: ${profile.installedUpdateVersion.ifBlank { BuildConfig.VERSION_NAME }}"
-                            } else {
-                                "Cloud sync ready on Windroid 11 v${BuildConfig.VERSION_NAME}."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = onSyncProfile,
-                        enabled = !actionState.isSyncingProfile,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("online_sync_profile_button")
+                    Spacer(modifier = Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (actionState.isSyncingProfile) "Syncing..." else "Sync Device State")
-                    }
-                    OutlinedButton(
-                        onClick = onSignOut,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("updates_sign_out_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sign Out")
+                        FilledTonalButton(
+                            onClick = onSyncProfile,
+                            enabled = !actionState.isSyncingProfile,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("online_sync_profile_button")
+                        ) {
+                            Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (actionState.isSyncingProfile) "Syncing..." else "Sync Device State")
+                        }
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("updates_sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Sign Out")
+                        }
                     }
                 }
             }

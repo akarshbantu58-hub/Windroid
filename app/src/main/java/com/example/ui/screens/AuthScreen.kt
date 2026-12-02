@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.domain.model.CheckStatus
 import com.example.ui.components.AlertBanner
@@ -59,25 +61,19 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { auth ->
-        trySend(auth.currentUser)
-    }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 fun attemptAutoSignIn(
@@ -91,7 +87,12 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = context.getString(R.string.default_web_client_id).trim()
+    val clientId = try {
+        context.getString(R.string.default_web_client_id).trim()
+    } catch (_: Exception) {
+        onUnauthenticated()
+        return
+    }
     if (clientId.isBlank()) {
         onUnauthenticated()
         return
@@ -106,7 +107,11 @@ fun attemptAutoSignIn(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context, request).credential
+            val activityContext: Context = context.findActivity() ?: context
+            val credResponse = withTimeoutOrNull(4_000L) {
+                credentialManager.getCredential(activityContext, request)
+            }
+            val cred = credResponse?.credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -128,9 +133,14 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = context.getString(R.string.default_web_client_id).trim()
+    val clientId = try {
+        context.getString(R.string.default_web_client_id).trim()
+    } catch (_: Exception) {
+        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        return
+    }
     if (clientId.isBlank()) {
-        onAuthError("Google Sign-In is not configured for this build.")
+        onAuthError("Google Sign-In configuration is empty: verify google-services.json and rebuild.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -139,7 +149,7 @@ fun onGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val activityContext = (context as? Activity) ?: context
+            val activityContext: Context = context.findActivity() ?: context
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
@@ -151,6 +161,9 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: NoCredentialException) {
+            Log.w("Auth", "No Google credentials available on device: ${e.message}", e)
+            onAuthError("No Google account found on this device. Add a Google account in Android Settings and try again.")
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Sign in failed")
@@ -180,6 +193,7 @@ fun signOutFromWindroid(
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    onSkipSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -277,6 +291,7 @@ fun AuthScreen(
                     Button(
                         onClick = {
                             errorMessage = null
+                            isCheckingAutoSignIn = false
                             isSigningIn = true
                             onGoogleSignInClicked(
                                 context = context,
@@ -292,10 +307,11 @@ fun AuthScreen(
                                 scope = scope,
                                 onAuthCancelled = {
                                     isSigningIn = false
+                                    errorMessage = "Sign-in was cancelled. Choose a Google account to continue."
                                 }
                             )
                         },
-                        enabled = !isSigningIn && !isCheckingAutoSignIn,
+                        enabled = !isSigningIn,
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
@@ -308,6 +324,19 @@ fun AuthScreen(
                         )
                         Spacer(modifier = Modifier.size(8.dp))
                         Text(if (isSigningIn) "Signing in..." else "Sign in with Google")
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = onSkipSignIn,
+                        enabled = !isSigningIn,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("skip_sign_in_button")
+                    ) {
+                        Text("Skip Sign In (Offline Mode)")
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
