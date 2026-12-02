@@ -91,9 +91,8 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = context.getString(R.string.default_web_client_id).trim()
+    if (clientId.isBlank()) {
         onUnauthenticated()
         return
     }
@@ -129,10 +128,9 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    val clientId = context.getString(R.string.default_web_client_id).trim()
+    if (clientId.isBlank()) {
+        onAuthError("Google Sign-In is not configured for this build.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
